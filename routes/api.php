@@ -54,6 +54,11 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
     Route::post('leads/{id}/convert', [\App\Http\Controllers\Api\LeadController::class, 'convertToCustomer'])
         ->middleware('permission:leads.convert');
 
+    Route::get('leads/import/template', [\App\Http\Controllers\LeadController::class, 'downloadTemplate'])
+        ->middleware('permission:leads.import');
+    Route::post('leads/import', [\App\Http\Controllers\LeadController::class, 'bulkImportStore'])
+        ->middleware('permission:leads.import');
+
     Route::apiResource('leads', \App\Http\Controllers\Api\LeadController::class)->only(['index', 'show'])
         ->middleware('permission:leads.view');
     Route::apiResource('leads', \App\Http\Controllers\Api\LeadController::class)->only(['store'])

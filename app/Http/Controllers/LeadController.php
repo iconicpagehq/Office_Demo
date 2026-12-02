@@ -180,33 +180,56 @@ class LeadController extends Controller
             $import = new LeadsImport();
             Excel::import($import, $request->file('file'));
 
-            $redirect = redirect()->route('leads.create.bulk')
-                ->with('import_summary', [
-                    'success' => $import->getSuccessCount(),
-                    'duplicates' => $import->getDuplicateCount(),
-                    'skipped' => $import->getSkippedCount(),
-                ]);
+            $summary = [
+                'success' => $import->getSuccessCount(),
+                'duplicates' => $import->getDuplicateCount(),
+                'skipped' => $import->getSkippedCount(),
+            ];
+            $importErrors = $import->getErrors();
 
-            if (! empty($import->getErrors())) {
-                $redirect->with('import_errors', $import->getErrors());
-            }
-
-            if ($import->getSuccessCount() > 0) {
-                $message = $import->getSuccessCount() . ' lead(s) imported successfully.';
-                if ($import->getDuplicateCount() > 0) {
-                    $message .= ' ' . $import->getDuplicateCount() . ' already existed and were skipped.';
+            $isError = false;
+            if ($summary['success'] > 0) {
+                $message = $summary['success'] . ' lead(s) imported successfully.';
+                if ($summary['duplicates'] > 0) {
+                    $message .= ' ' . $summary['duplicates'] . ' already existed and were skipped.';
                 }
-                $redirect->with('success', $message);
-            } elseif ($import->getDuplicateCount() > 0) {
-                $redirect->with('success', 'No new leads imported — ' . $import->getDuplicateCount() . ' already exist in CRM.');
-            } elseif ($import->getSkippedCount() > 0) {
-                $redirect->with('error', 'No leads were imported. Please fix the errors and try again.');
+            } elseif ($summary['duplicates'] > 0) {
+                $message = 'No new leads imported — ' . $summary['duplicates'] . ' already exist in CRM.';
+            } elseif ($summary['skipped'] > 0) {
+                $isError = true;
+                $message = 'No leads were imported. Please fix the errors and try again.';
             } else {
-                $redirect->with('error', 'No valid rows found in the file.');
+                $isError = true;
+                $message = 'No valid rows found in the file.';
             }
 
-            return $redirect;
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => ! $isError,
+                    'message' => $message,
+                    'data' => [
+                        'summary' => $summary,
+                        'errors' => $importErrors,
+                    ],
+                ], $isError ? 422 : 200);
+            }
+
+            $redirect = redirect()->route('leads.create.bulk')
+                ->with('import_summary', $summary);
+
+            if (! empty($importErrors)) {
+                $redirect->with('import_errors', $importErrors);
+            }
+
+            return $redirect->with($isError ? 'error' : 'success', $message);
         } catch (\Throwable $e) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Error importing leads: ' . $e->getMessage(),
+                ], 422);
+            }
+
             return back()->with('error', 'Error importing leads: ' . $e->getMessage());
         }
     }
