@@ -1,0 +1,226 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Admin\Concerns\AuthorizesByPermission;
+use App\Http\Controllers\Concerns\SerializesAdmin;
+use App\Http\Controllers\Controller;
+use App\Models\ContentPost;
+use App\Models\Customer;
+use App\Models\Project;
+use App\Models\User;
+use App\Rbac\Rbac;
+use App\Services\ClientPortalProvisioningService;
+use Illuminate\Http\Request;
+
+class ClientReportingController extends Controller
+{
+    use AuthorizesByPermission;
+    use SerializesAdmin;
+
+    public function __construct(private readonly ClientPortalProvisioningService $provisioning)
+    {
+    }
+
+    public function index(Request $request)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        $query = Customer::query()->withCount(['portalUsers', 'projects']);
+
+        if ($search = $request->string('search')->trim()->value()) {
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                    ->orWhere('company', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%");
+            });
+        }
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->input('status'));
+        }
+
+        $customers = $query->orderBy('name')->paginate(15)->withQueryString();
+        $unlinkedProjectsCount = Project::query()->whereNull('customer_id')->count();
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'data' => [
+                'customers' => $customers->through(fn (Customer $customer) => [
+                    'id' => $customer->id,
+                    'name' => $customer->name,
+                    'company' => $customer->company,
+                    'email' => $customer->email,
+                    'phone' => $customer->phone,
+                    'status' => $customer->status,
+                    'portal_enabled' => (bool) $customer->portal_enabled,
+                    'portal_users_count' => $customer->portal_users_count,
+                    'projects_count' => $customer->projects_count,
+                ]),
+                'unlinked_projects_count' => $unlinkedProjectsCount,
+            ]]);
+        }
+
+        return view('admin.client_reporting.index', compact('customers', 'unlinkedProjectsCount'));
+    }
+
+    public function show(Request $request, Customer $customer)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        $portalUsers = $customer->portalUsers()
+            ->with('roles')
+            ->orderBy('users.name')
+            ->get();
+
+        $attachableUsers = User::role(Rbac::CLIENT_REPORTING_ROLE)
+            ->active()
+            ->whereDoesntHave('portalCustomers', fn ($q) => $q->where('customers.id', $customer->id))
+            ->orderBy('name')
+            ->get(['id', 'name', 'email']);
+
+        $unlinkedProjects = Project::query()
+            ->whereNull('customer_id')
+            ->latest('id')
+            ->limit(8)
+            ->get(['id', 'title', 'client_name', 'created_at']);
+
+        $visibleProjectsCount = $customer->projects()
+            ->where('client_visible', true)
+            ->where('status', '!=', 'archived')
+            ->count();
+
+        $visiblePostsCount = $customer->contentPosts()
+            ->where('client_visible', true)
+            ->whereIn('status', ['scheduled', 'published'])
+            ->count();
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'data' => [
+                'customer' => [
+                    'id' => $customer->id,
+                    'name' => $customer->name,
+                    'company' => $customer->company,
+                    'email' => $customer->email,
+                    'phone' => $customer->phone,
+                    'status' => $customer->status,
+                    'portal_enabled' => (bool) $customer->portal_enabled,
+                    'brands' => $customer->brands_list,
+                    'designated_person' => $customer->designated_person,
+                ],
+                'portal_users' => $portalUsers->map(fn (User $user) => $this->adminUserSummary($user))->values(),
+                'attachable_users' => $attachableUsers,
+                'unlinked_projects' => $unlinkedProjects->map(fn (Project $project) => [
+                    'id' => $project->id,
+                    'title' => $project->title,
+                    'client_name' => $project->client_name,
+                    'created_at' => $project->created_at?->toIso8601String(),
+                ])->values(),
+                'visible_projects_count' => $visibleProjectsCount,
+                'visible_posts_count' => $visiblePostsCount,
+            ]]);
+        }
+
+        return view('admin.client_reporting.manage', compact(
+            'customer',
+            'portalUsers',
+            'attachableUsers',
+            'unlinkedProjects',
+            'visibleProjectsCount',
+            'visiblePostsCount'
+        ));
+    }
+
+    public function updatePortal(Request $request, Customer $customer)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
+        ]);
+
+        $this->provisioning->setPortalEnabled($customer, $request->boolean('enabled'));
+
+        $message = $request->boolean('enabled')
+            ? 'Customer portal access enabled.'
+            : 'Customer portal access disabled.';
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => $message]);
+        }
+
+        return back()->with('success', $message);
+    }
+
+    public function storeUser(Request $request, Customer $customer)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'email' => ['required', 'string', 'email', 'max:191'],
+        ]);
+
+        $user = $this->provisioning->createUser($customer, $validated);
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => "Portal user {$user->name} created and assigned."], 201);
+        }
+
+        return back()->with('success', "Portal user {$user->name} created and assigned.");
+    }
+
+    public function attachUser(Request $request, Customer $customer)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+        ]);
+
+        $this->provisioning->attachExistingUser($customer, User::findOrFail($validated['user_id']));
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => 'Existing portal user attached to this customer.']);
+        }
+
+        return back()->with('success', 'Existing portal user attached to this customer.');
+    }
+
+    public function detachUser(Request $request, Customer $customer, User $user)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        abort_unless($customer->portalUsers()->whereKey($user->getKey())->exists(), 404);
+
+        $this->provisioning->detachUser($customer, $user);
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => "{$user->name} no longer has access to this customer."]);
+        }
+
+        return back()->with('success', "{$user->name} no longer has access to this customer.");
+    }
+
+    public function toggleUser(Request $request, Customer $customer, User $user)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        $validated = $request->validate([
+            'activate' => ['required', 'boolean'],
+        ]);
+
+        abort_unless($customer->portalUsers()->whereKey($user->getKey())->exists(), 404);
+
+        $this->provisioning->setUserActive($customer, $user, $request->boolean('activate'));
+
+        $message = $request->boolean('activate')
+            ? "{$user->name} reactivated."
+            : "{$user->name} deactivated and signed out.";
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'message' => $message]);
+        }
+
+        return back()->with('success', $message);
+    }
+}

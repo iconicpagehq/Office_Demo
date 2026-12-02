@@ -1,0 +1,340 @@
+/*
+ | Arc Browser — Glass / Soft-Futurism skin for existing Blade pages.
+ |
+ | Applied on top of the Tailwind-CDN markup so every non-React page shares
+ | the same pastel gradient, frosted surfaces, IconicPages navy accent and
+ | generous radii. Light mode only: the existing dark theme is left intact.
+ */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+:root {
+    --arc-bg: #f5f8fe;
+    --arc-surface: rgba(255, 255, 255, 0.62);
+    --arc-surface-strong: rgba(255, 255, 255, 0.85);
+    --arc-text: #0f0f14;
+    --arc-muted: #5a5a68;
+    --arc-border: rgba(255, 255, 255, 0.55);
+    --arc-border-alt: rgba(15, 15, 20, 0.08);
+    --arc-accent: #002e79;
+    --arc-accent-strong: #011c73;
+    --arc-accent-soft: #a9c2ee;
+    --arc-accent-wash: rgba(0, 46, 121, 0.10);
+    --arc-shadow: 0 8px 32px rgba(15, 15, 20, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+/* ---------- Canvas ---------- */
+
+html:not(.dark) body {
+    background-color: var(--arc-bg) !important;
+    background-image:
+        radial-gradient(at 20% 0%, #dbe7fb 0%, transparent 50%),
+        radial-gradient(at 80% 30%, #cfdff9 0%, transparent 50%),
+        radial-gradient(at 50% 100%, #e6eefc 0%, transparent 50%) !important;
+    background-attachment: fixed !important;
+    background-repeat: no-repeat !important;
+    color: var(--arc-text);
+    font-family: 'Inter', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+html:not(.dark) body h1,
+html:not(.dark) body h2,
+html:not(.dark) body h3 {
+    letter-spacing: -0.015em;
+}
+
+html:not(.dark) main {
+    background: transparent !important;
+}
+
+html:not(.dark) main:has(> form),
+html:not(.dark) .client-portal main {
+    background: transparent !important;
+}
+
+/* ---------- Top bar ---------- */
+
+html:not(.dark) body header.sticky {
+    background: rgba(255, 255, 255, 0.72) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.65) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    box-shadow: 0 4px 20px rgba(15, 15, 20, 0.05) !important;
+}
+
+/* ---------- Sidebar ---------- */
+
+html:not(.dark) aside {
+    background: rgba(255, 255, 255, 0.55) !important;
+    color: var(--arc-muted) !important;
+    border-right: 1px solid rgba(255, 255, 255, 0.65) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(24px) saturate(160%);
+    box-shadow: 8px 0 32px rgba(15, 15, 20, 0.05) !important;
+}
+
+html:not(.dark) aside [class*="bg-[#0f172a]"],
+html:not(.dark) aside [class*="bg-slate-9"],
+html:not(.dark) aside [class*="bg-slate-8"] {
+    background: transparent !important;
+}
+
+html:not(.dark) aside [class*="border-slate"] {
+    border-color: rgba(15, 15, 20, 0.06) !important;
+}
+
+html:not(.dark) aside [class*="text-slate-400"] {
+    color: #8a8a98 !important;
+}
+
+html:not(.dark) aside [class*="text-slate-300"],
+html:not(.dark) aside [class*="text-slate-500"] {
+    color: #5a5a68 !important;
+}
+
+html:not(.dark) aside [class*="text-slate-200"],
+html:not(.dark) aside [class*="text-white"] {
+    color: #0f0f14 !important;
+}
+
+html:not(.dark) aside .bg-indigo-600,
+html:not(.dark) aside [class*="bg-indigo-600"] {
+    background-color: var(--arc-accent) !important;
+    color: #fff !important;
+    box-shadow: 0 6px 18px rgba(0, 46, 121, 0.28) !important;
+}
+
+html:not(.dark) aside .bg-indigo-600 [class*="text-white"],
+html:not(.dark) aside [class*="bg-indigo-600"] [class*="text-white"] {
+    color: #fff !important;
+}
+
+html:not(.dark) aside [class*="bg-indigo-600/20"] {
+    background: var(--arc-accent-wash) !important;
+    border-color: rgba(0, 46, 121, 0.25) !important;
+}
+
+html:not(.dark) aside [class*="text-indigo-300"],
+html:not(.dark) aside [class*="text-indigo-400"] {
+    color: var(--arc-accent-strong) !important;
+}
+
+html:not(.dark) aside a:hover,
+html:not(.dark) aside button:hover {
+    background: rgba(0, 46, 121, 0.08) !important;
+}
+
+html:not(.dark) aside a[class*="bg-indigo-600"]:hover {
+    background-color: var(--arc-accent-strong) !important;
+}
+
+html:not(.dark) aside img {
+    filter: brightness(0.18) saturate(0.4);
+}
+
+html:not(.dark) aside img.brand-logo {
+    filter: none;
+}
+
+html:not(.dark) aside img[src*="avatar"],
+html:not(.dark) aside img[class*="object-cover"] {
+    filter: none;
+}
+
+/* ---------- Brand remap: legacy indigo/violet primaries → IconicPages navy ---------- */
+
+html:not(.dark) .bg-indigo-600 {
+    background-color: var(--arc-accent) !important;
+    border-color: var(--arc-accent) !important;
+}
+
+html:not(.dark) .hover\:bg-indigo-700:hover,
+html:not(.dark) .hover\:bg-indigo-600:hover,
+html:not(.dark) .hover\:bg-indigo-500:hover {
+    background-color: var(--arc-accent-strong) !important;
+    border-color: var(--arc-accent-strong) !important;
+}
+
+html:not(.dark) .bg-indigo-500,
+html:not(.dark) .bg-violet-600 {
+    background-color: var(--arc-accent) !important;
+    border-color: var(--arc-accent) !important;
+}
+
+html:not(.dark) .bg-indigo-50,
+html:not(.dark) .bg-indigo-100 {
+    background-color: var(--arc-accent-wash) !important;
+}
+
+html:not(.dark) .text-indigo-600,
+html:not(.dark) .text-indigo-500,
+html:not(.dark) .text-violet-600 {
+    color: var(--arc-accent) !important;
+}
+
+html:not(.dark) .text-indigo-700,
+html:not(.dark) .text-indigo-400,
+html:not(.dark) .text-indigo-300 {
+    color: var(--arc-accent-strong) !important;
+}
+
+html:not(.dark) .border-indigo-500,
+html:not(.dark) .border-indigo-400 {
+    border-color: var(--arc-accent) !important;
+}
+
+html:not(.dark) .ring-indigo-500 {
+    --tw-ring-color: var(--arc-accent) !important;
+}
+
+html:not(.dark) .from-indigo-600,
+html:not(.dark) .from-indigo-500 {
+    --tw-gradient-from: var(--arc-accent) var(--tw-gradient-from-position) !important;
+    --tw-gradient-to: rgba(0, 46, 121, 0) var(--tw-gradient-to-position) !important;
+    --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+
+html:not(.dark) .to-violet-600,
+html:not(.dark) .to-violet-500 {
+    --tw-gradient-to: var(--arc-accent-strong) var(--tw-gradient-to-position) !important;
+}
+
+html:not(.dark) .from-indigo-950 {
+    --tw-gradient-from: #011c73 var(--tw-gradient-from-position) !important;
+    --tw-gradient-to: rgba(1, 28, 115, 0) var(--tw-gradient-to-position) !important;
+    --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+
+html:not(.dark) .to-violet-950 {
+    --tw-gradient-to: #000f45 var(--tw-gradient-to-position) !important;
+}
+
+html:not(.dark) .from-indigo-300 {
+    --tw-gradient-from: #8fb0e9 var(--tw-gradient-from-position) !important;
+    --tw-gradient-to: rgba(143, 176, 233, 0) var(--tw-gradient-to-position) !important;
+    --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+
+html:not(.dark) .to-violet-300 {
+    --tw-gradient-to: #b9cef3 var(--tw-gradient-to-position) !important;
+}
+
+/* ---------- Cards & surfaces ---------- */
+
+html:not(.dark) main .bg-white:not(tr):not(tbody):not(thead):not(td):not(th):not(option):not(select) {
+    background-color: var(--arc-surface) !important;
+    border-color: var(--arc-border) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    box-shadow: var(--arc-shadow);
+}
+
+html:not(.dark) main .bg-gray-50:not(tr):not(tbody):not(thead) {
+    background-color: rgba(255, 255, 255, 0.42) !important;
+}
+
+html:not(.dark) main .bg-gray-100:not(tr):not(tbody):not(thead) {
+    background-color: rgba(255, 255, 255, 0.55) !important;
+}
+
+html:not(.dark) main [class*="border-gray-100"],
+html:not(.dark) main [class*="border-gray-200"] {
+    border-color: rgba(15, 15, 20, 0.06) !important;
+}
+
+html:not(.dark) main .hover\:bg-gray-50:hover,
+html:not(.dark) main .hover\:bg-gray-100:hover {
+    background-color: rgba(0, 46, 121, 0.06) !important;
+}
+
+html:not(.dark) .fixed .bg-white:not(tr):not(tbody):not(thead) {
+    background-color: rgba(255, 255, 255, 0.9) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    backdrop-filter: blur(22px) saturate(160%);
+    border-color: var(--arc-border) !important;
+    box-shadow: 0 24px 60px rgba(15, 15, 20, 0.16);
+}
+
+/* ---------- Tables ---------- */
+
+html:not(.dark) main table thead {
+    background-color: rgba(255, 255, 255, 0.5) !important;
+}
+
+html:not(.dark) main table tbody tr {
+    transition: background-color 0.15s ease;
+}
+
+html:not(.dark) main table tbody tr:hover {
+    background-color: rgba(255, 255, 255, 0.55) !important;
+}
+
+html:not(.dark) main table .divide-y > * + * {
+    border-color: rgba(15, 15, 20, 0.06) !important;
+}
+
+/* ---------- Forms ---------- */
+
+html:not(.dark) main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+html:not(.dark) main select,
+html:not(.dark) main textarea {
+    background-color: rgba(255, 255, 255, 0.72) !important;
+    border-color: var(--arc-border-alt) !important;
+    border-radius: 12px !important;
+    color: var(--arc-text) !important;
+}
+
+html:not(.dark) main input::placeholder,
+html:not(.dark) main textarea::placeholder {
+    color: #9a9aa8 !important;
+}
+
+html:not(.dark) main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
+html:not(.dark) main select:focus,
+html:not(.dark) main textarea:focus {
+    outline: none !important;
+    border-color: var(--arc-accent) !important;
+    box-shadow: 0 0 0 2px var(--arc-bg), 0 0 0 4px rgba(0, 46, 121, 0.75) !important;
+}
+
+html:not(.dark) main input[type="checkbox"],
+html:not(.dark) main input[type="radio"] {
+    accent-color: var(--arc-accent);
+}
+
+/* ---------- Misc ---------- */
+
+html:not(.dark) ::selection {
+    background: var(--arc-accent-soft);
+    color: #051b4d;
+}
+
+html:not(.dark) ::-webkit-scrollbar-thumb {
+    background-color: rgba(120, 120, 140, 0.35);
+    border-radius: 9999px;
+}
+
+@media (max-width: 767px) {
+    html:not(.dark) body {
+        background-image:
+            radial-gradient(at 20% 0%, #dbe7fb 0%, transparent 60%),
+            radial-gradient(at 80% 100%, #e6eefc 0%, transparent 60%) !important;
+    }
+    html:not(.dark) main .bg-white:not(tr):not(tbody):not(thead),
+    html:not(.dark) body header.sticky,
+    html:not(.dark) .fixed .bg-white {
+        -webkit-backdrop-filter: blur(8px) saturate(150%);
+        backdrop-filter: blur(8px) saturate(150%);
+    }
+}
+
+@media print {
+    html:not(.dark) body {
+        background: #fff !important;
+        background-image: none !important;
+    }
+    html:not(.dark) main .bg-white {
+        box-shadow: none !important;
+        backdrop-filter: none !important;
+    }
+}
