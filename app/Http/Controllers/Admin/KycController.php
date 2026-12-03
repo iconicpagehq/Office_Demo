@@ -559,6 +559,7 @@ class KycController extends Controller
             'history' => $this->kycHistoryPayload($kyc),
             'reviewer' => $kyc->reviewer?->name,
             'ready_to_verify' => $this->service->readyToVerify($kyc),
+            'blocking_reasons' => $this->blockingForApproval($kyc),
             'abilities' => [
                 'verify' => $canVerify,
                 'download' => $canVerify,
