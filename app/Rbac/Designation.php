@@ -82,6 +82,75 @@ final class Designation
     }
 
     /**
+     * Designation slug => level map for a single department.
+     *
+     * @return array<string, string>
+     */
+    public static function levelsForDepartment(?string $department): array
+    {
+        if ($department === null || trim($department) === '') {
+            return [];
+        }
+
+        try {
+            $deptModel = Department::query()->where('name', strtolower(trim($department)))->first();
+            if (! $deptModel) {
+                return [];
+            }
+
+            $result = [];
+            foreach ($deptModel->parsedDesignationItems() as $item) {
+                if (($item['level'] ?? '') !== '') {
+                    $result[$item['slug']] = $item['level'];
+                }
+            }
+
+            return $result;
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Every department's designation => level map, keyed by department name.
+     *
+     * @return array<string, array<string, string>>
+     */
+    public static function levelsMap(): array
+    {
+        $map = [];
+
+        foreach (Department::names() as $name) {
+            $levels = self::levelsForDepartment($name);
+            $map[$name] = $levels;
+            $map[strtolower(trim($name))] = $levels;
+        }
+
+        return $map;
+    }
+
+    /**
+     * Unique available level names per department.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function departmentLevelsMap(): array
+    {
+        $map = [];
+
+        try {
+            foreach (Department::query()->orderBy('name')->get() as $dept) {
+                $levels = $dept->availableLevels();
+                $map[$dept->name] = $levels;
+                $map[strtolower(trim($dept->name))] = $levels;
+            }
+        } catch (\Throwable) {
+        }
+
+        return $map;
+    }
+
+    /**
      * Is this designation offered for this department?
      */
     public static function isValid(?string $department, ?string $designation): bool

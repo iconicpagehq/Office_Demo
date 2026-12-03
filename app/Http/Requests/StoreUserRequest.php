@@ -46,6 +46,7 @@ class StoreUserRequest extends FormRequest
             ],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
             'designation' => ['nullable', 'string', 'max:100'],
+            'level' => ['nullable', 'string', 'max:100'],
             'department' => ['nullable', 'string', 'in:'.implode(',', $this->departmentNames())],
             'is_active' => ['sometimes', 'boolean'],
         ];

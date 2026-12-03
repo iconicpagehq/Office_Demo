@@ -48,6 +48,7 @@ class User extends Authenticatable
         // NOT mass assignable: role changes must go through assignRbacRole().
         'department',
         'designation',
+        'level',
         'manager_id',
         'avatar',
         'equipped_avatar_frame_id',

@@ -40,11 +40,13 @@ class Department extends Model
         'description',
         'manager_id',
         'designations',
+        'levels',
         'is_active',
     ];
 
     protected $casts = [
         'designations' => 'array',
+        'levels' => 'array',
         'is_active' => 'boolean',
     ];
 
@@ -89,6 +91,79 @@ class Department extends Model
         }
 
         return $result;
+    }
+
+    /**
+     * Structured list of designations with levels for this department.
+     *
+     * @return list<array{slug: string, title: string, level: string}>
+     */
+    public function parsedDesignationItems(): array
+    {
+        $items = [];
+        $seen = [];
+
+        if (is_array($this->levels) && ! empty($this->levels)) {
+            foreach ($this->levels as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+                $title = trim((string) ($entry['title'] ?? ''));
+                $slug = strtolower(trim((string) ($entry['slug'] ?? $title)));
+                $level = trim((string) ($entry['level'] ?? ''));
+
+                if ($slug === '' || isset($seen[$slug])) {
+                    continue;
+                }
+
+                $seen[$slug] = true;
+                $items[] = [
+                    'slug' => $slug,
+                    'title' => $title !== '' ? $title : ucwords($slug),
+                    'level' => $level,
+                ];
+            }
+        }
+
+        foreach ($this->parsedDesignations() as $slug => $label) {
+            if (isset($seen[$slug])) {
+                continue;
+            }
+            $seen[$slug] = true;
+            $items[] = [
+                'slug' => $slug,
+                'title' => $label,
+                'level' => $slug === 'manager' ? 'Manager' : '',
+            ];
+        }
+
+        if (! isset($seen['manager'])) {
+            array_unshift($items, [
+                'slug' => 'manager',
+                'title' => 'Manager',
+                'level' => 'Manager',
+            ]);
+        }
+
+        return $items;
+    }
+
+    /**
+     * Unique non-empty levels configured for this department.
+     *
+     * @return list<string>
+     */
+    public function availableLevels(): array
+    {
+        $levels = [];
+        foreach ($this->parsedDesignationItems() as $item) {
+            $level = trim((string) ($item['level'] ?? ''));
+            if ($level !== '' && ! in_array($level, $levels, true)) {
+                $levels[] = $level;
+            }
+        }
+
+        return $levels;
     }
 
     /**

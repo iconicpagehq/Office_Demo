@@ -39,6 +39,9 @@ class StoreDepartmentRequest extends FormRequest
              */
             'manager_id' => ['required', 'integer', Rule::exists('users', 'id')],
             'designations' => ['nullable', 'string', 'max:1000'],
+            'designation_items' => ['nullable', 'array', 'max:50'],
+            'designation_items.*.title' => ['required', 'string', 'max:100'],
+            'designation_items.*.level' => ['nullable', 'string', 'max:100'],
             'is_active' => ['sometimes', 'boolean'],
         ];
     }

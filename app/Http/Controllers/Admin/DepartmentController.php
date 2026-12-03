@@ -66,6 +66,8 @@ class DepartmentController extends Controller
                     ] : null,
                     'users_count' => $department->users_count,
                     'designations' => $department->parsedDesignations(),
+                    'designation_items' => $department->parsedDesignationItems(),
+                    'levels' => $department->availableLevels(),
                     'members' => $department->users->map(fn (User $user) => $this->adminUserSummary($user))->values(),
                 ])->values(),
                 'total_members' => $totalMembers,
@@ -136,6 +138,8 @@ class DepartmentController extends Controller
                     'description' => $department->description,
                     'is_active' => (bool) $department->is_active,
                     'designations' => $department->parsedDesignations(),
+                    'designation_items' => $department->parsedDesignationItems(),
+                    'levels' => $department->availableLevels(),
                     'manager' => $department->manager ? [
                         'id' => $department->manager->id,
                         'name' => $department->manager->name,
@@ -176,6 +180,8 @@ class DepartmentController extends Controller
                     'is_active' => (bool) $department->is_active,
                     'manager_id' => $department->manager_id,
                     'designations_text' => implode(', ', array_values($department->parsedDesignations())),
+                    'designation_items' => $department->parsedDesignationItems(),
+                    'levels' => $department->availableLevels(),
                 ],
                 'managers' => $this->managersForForm($request),
             ]]);
@@ -196,13 +202,14 @@ class DepartmentController extends Controller
 
         $data = $request->validated();
 
-        $designations = $this->parseDesignationsInput($request->input('designations'));
+        [$designations, $levels] = $this->resolveDesignationsAndLevels($request);
 
         $department = Department::create([
             'name' => $data['name'],
             'description' => $data['description'] ?? null,
             'manager_id' => $data['manager_id'] ?? null,
             'designations' => $designations,
+            'levels' => $levels,
             'is_active' => $request->boolean('is_active', true),
         ]);
 
@@ -239,8 +246,10 @@ class DepartmentController extends Controller
             'is_active' => $request->boolean('is_active', true),
         ];
 
-        if ($request->has('designations')) {
-            $updateData['designations'] = $this->parseDesignationsInput($request->input('designations'));
+        if ($request->has('designation_items') || $request->has('designations')) {
+            [$designations, $levels] = $this->resolveDesignationsAndLevels($request);
+            $updateData['designations'] = $designations;
+            $updateData['levels'] = $levels;
         }
 
         $department->fill($updateData)->save();
@@ -309,6 +318,89 @@ class DepartmentController extends Controller
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
         return $role;
+    }
+
+    /**
+     * Resolve structured designation_items (with levels) or legacy comma-separated designations.
+     *
+     * @return array{0: array<string, string>, 1: list<array{slug: string, title: string, level: string}>}
+     */
+    private function resolveDesignationsAndLevels(Request $request): array
+    {
+        $rawItems = $request->input('designation_items');
+
+        if (is_array($rawItems) && count($rawItems) > 0) {
+            $designations = [];
+            $levels = [];
+
+            foreach ($rawItems as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+                $title = trim((string) ($entry['title'] ?? ''));
+                $level = trim((string) ($entry['level'] ?? ''));
+                if ($title === '') {
+                    continue;
+                }
+                $slug = strtolower($title);
+                if (isset($designations[$slug])) {
+                    continue;
+                }
+                $designations[$slug] = $title;
+                $levels[] = [
+                    'slug' => $slug,
+                    'title' => $title,
+                    'level' => $level,
+                ];
+            }
+
+            if (empty($designations)) {
+                return $this->defaultDesignationsAndLevels();
+            }
+
+            if (! isset($designations['manager'])) {
+                $designations = array_merge(['manager' => 'Manager'], $designations);
+                array_unshift($levels, [
+                    'slug' => 'manager',
+                    'title' => 'Manager',
+                    'level' => 'Manager',
+                ]);
+            }
+
+            return [$designations, $levels];
+        }
+
+        $designations = $this->parseDesignationsInput($request->input('designations'));
+        $levels = [];
+        foreach ($designations as $slug => $title) {
+            $levels[] = [
+                'slug' => $slug,
+                'title' => $title,
+                'level' => $slug === 'manager' ? 'Manager' : '',
+            ];
+        }
+
+        return [$designations, $levels];
+    }
+
+    /**
+     * @return array{0: array<string, string>, 1: list<array{slug: string, title: string, level: string}>}
+     */
+    private function defaultDesignationsAndLevels(): array
+    {
+        $items = [
+            ['slug' => 'manager', 'title' => 'Manager', 'level' => 'Manager'],
+            ['slug' => 'team leader', 'title' => 'Team Leader', 'level' => 'Lead'],
+            ['slug' => 'executive', 'title' => 'Executive', 'level' => 'Mid'],
+            ['slug' => 'intern', 'title' => 'Intern', 'level' => 'Intern'],
+        ];
+
+        $designations = [];
+        foreach ($items as $item) {
+            $designations[$item['slug']] = $item['title'];
+        }
+
+        return [$designations, $items];
     }
 
     /**

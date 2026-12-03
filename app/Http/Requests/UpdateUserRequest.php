@@ -44,6 +44,7 @@ class UpdateUserRequest extends FormRequest
             // Optional on edit: leave blank to keep the current password.
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
             'designation' => ['nullable', 'string', 'max:100'],
+            'level' => ['nullable', 'string', 'max:100'],
             'department' => ['nullable', 'string', 'in:'.implode(',', $this->departmentNames())],
             'is_active' => ['sometimes', 'boolean'],
         ];

@@ -29,6 +29,7 @@ trait SerializesAdmin
             'emp_id' => $user->emp_id,
             'department' => $user->department,
             'designation' => $user->designation,
+            'level' => $user->level,
             'avatar_url' => $user->avatar_url,
             'is_active' => (bool) $user->is_active,
             'roles' => $user->roles->pluck('name')->values()->all(),

@@ -110,6 +110,8 @@ class UserController extends Controller
                 'departments' => $options['departments'],
                 'designations' => $options['designations'],
                 'default_designations' => $options['defaultDesignations'],
+                'designation_levels' => $options['designationLevels'],
+                'department_levels' => $options['departmentLevels'],
             ]]);
         }
 
@@ -134,6 +136,7 @@ class UserController extends Controller
             'password' => $data['password'], // hashed by the model cast
             'department' => $data['department'] ?? null,
             'designation' => $data['designation'] ?? null,
+            'level' => isset($data['level']) && trim((string) $data['level']) !== '' ? trim((string) $data['level']) : null,
             // A manager does not report to the department manager; other employees inherit it.
             'manager_id' => $isManager ? null : $request->resolvedManagerId(),
             'is_active' => $request->boolean('is_active', true),
@@ -302,6 +305,8 @@ class UserController extends Controller
                 'departments' => $options['departments'],
                 'designations' => $options['designations'],
                 'default_designations' => $options['defaultDesignations'],
+                'designation_levels' => $options['designationLevels'],
+                'department_levels' => $options['departmentLevels'],
             ]]);
         }
 
@@ -330,6 +335,9 @@ class UserController extends Controller
             'email' => $data['email'],
             'department' => $data['department'] ?? null,
             'designation' => $data['designation'] ?? null,
+            'level' => array_key_exists('level', $data)
+                ? (trim((string) $data['level']) !== '' ? trim((string) $data['level']) : null)
+                : $user->level,
             'manager_id' => $managerId,
             'is_active' => $request->boolean('is_active', true),
         ]);
@@ -468,6 +476,8 @@ class UserController extends Controller
             'departments' => Department::names(),
             'designations' => Designation::map(),
             'defaultDesignations' => Designation::forDepartment(null),
+            'designationLevels' => Designation::levelsMap(),
+            'departmentLevels' => Designation::departmentLevelsMap(),
         ];
     }
 }
