@@ -24,9 +24,11 @@ class Customer extends Model
         'email',
         'phone',
         'company',
+        'industry',
         'brands',
         'address',
         'status',
+        'monthly_mrr',
         'portal_enabled',
         'designated_person',
         'created_by',
@@ -35,6 +37,7 @@ class Customer extends Model
 
     protected $casts = [
         'portal_enabled' => 'boolean',
+        'monthly_mrr' => 'decimal:2',
     ];
 
     /**
@@ -113,6 +116,16 @@ class Customer extends Model
     public function projects(): HasMany
     {
         return $this->hasMany(Project::class);
+    }
+
+    public function contacts(): HasMany
+    {
+        return $this->hasMany(CustomerContact::class)->orderByDesc('is_primary')->orderBy('id');
+    }
+
+    public function activities(): HasMany
+    {
+        return $this->hasMany(CustomerActivity::class)->latest('id');
     }
 
     public function portalUsers(): BelongsToMany

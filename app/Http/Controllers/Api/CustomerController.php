@@ -7,51 +7,271 @@ use App\Http\Requests\StoreCustomerRequest;
 use App\Http\Requests\UpdateCustomerRequest;
 use App\Http\Resources\CustomerResource;
 use App\Models\Customer;
+use App\Models\CustomerActivity;
+use App\Models\CustomerContact;
+use App\Models\Department;
+use App\Models\Project;
+use App\Models\ProjectPayment;
+use App\Models\Task;
+use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class CustomerController extends BaseApiController
 {
     /**
-     * Display a listing of the resource.
+     * Clients overview: KPI strip, 12-month revenue chart, MRR, project value & payment progress per client.
      */
     public function index(Request $request)
     {
         $this->authorize('viewAny', Customer::class);
-        $query = Customer::with(['creator', 'assignedPerson']);
 
-        // Data scope. No-op for the admin.
-        $query->applyDataScope($request->user(), 'customers');
+        $user = $request->user();
+        $period = $request->string('period', 'all')->trim()->value() ?: 'all';
+        $sort = $request->string('sort', 'value_desc')->trim()->value() ?: 'value_desc';
+        $pendingOnly = $request->boolean('pending_only');
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        $periodStart = match ($period) {
+            'today' => Carbon::today(),
+            'month' => Carbon::now()->startOfMonth(),
+            'quarter' => Carbon::now()->startOfQuarter(),
+            'year' => Carbon::now()->startOfYear(),
+            default => null,
+        };
+
+        $baseQuery = Customer::query()
+            ->with([
+                'creator:id,name',
+                'assignedPerson:id,name,avatar,designation',
+                'contacts',
+                'projects' => fn ($q) => $q->with('payments'),
+            ])
+            ->applyDataScope($user, 'customers');
+
+        $allScoped = (clone $baseQuery)->get();
+
+        // Compute overview KPIs and 12-month chart across all scoped customers
+        $activeCount = 0;
+        $inactiveCount = 0;
+        $totalMrr = 0.0;
+        $workBookedPeriod = 0.0;
+        $paymentBookedPeriod = 0.0;
+        $totalWorkAllTime = 0.0;
+        $totalPaidAllTime = 0.0;
+        $totalPendingAllTime = 0.0;
+
+        $year = Carbon::now()->year;
+        $monthlyBuckets = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $monthlyBuckets[$m] = [
+                'month' => $m,
+                'label' => Carbon::create($year, $m, 1)->format('M'),
+                'work_booked' => 0.0,
+                'payment_booked' => 0.0,
+                'mrr' => 0.0,
+            ];
         }
 
-        if ($request->filled('assigned_to')) {
-            $query->where('assigned_to', $request->assigned_to);
-        }
+        $enrichedAll = $allScoped->map(function (Customer $customer) use (
+            $periodStart,
+            $year,
+            &$activeCount,
+            &$inactiveCount,
+            &$totalMrr,
+            &$workBookedPeriod,
+            &$paymentBookedPeriod,
+            &$totalWorkAllTime,
+            &$totalPaidAllTime,
+            &$totalPendingAllTime,
+            &$monthlyBuckets
+        ) {
+            $isActive = $customer->status === 'active';
+            if ($isActive) {
+                $activeCount++;
+                $totalMrr += (float) ($customer->monthly_mrr ?? 0);
+            } else {
+                $inactiveCount++;
+            }
 
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%")
-                    ->orWhere('company', 'like', "%{$search}%")
-                    ->orWhere('phone', 'like', "%{$search}%")
-                    ->orWhere('brands', 'like', "%{$search}%");
-            });
-        }
+            // Add client MRR into months starting from when the client existed in current year
+            if ($isActive && (float) ($customer->monthly_mrr ?? 0) > 0) {
+                $startMonth = ($customer->created_at && $customer->created_at->year === $year)
+                    ? max(1, $customer->created_at->month)
+                    : 1;
+                $endMonth = Carbon::now()->month;
+                for ($m = $startMonth; $m <= $endMonth; $m++) {
+                    $monthlyBuckets[$m]['mrr'] += (float) $customer->monthly_mrr;
+                }
+            }
 
-        $customers = $query->latest()->paginate(15)->withQueryString();
+            $projects = $customer->projects->reject(fn (Project $p) => $p->status === 'archived');
+            $runningProjects = 0;
+            $clientValue = 0.0;
+            $clientPaid = 0.0;
+            $clientPending = 0.0;
 
-        return $this->sendResponse(
-            CustomerResource::collection($customers)->response()->getData(true),
-            'Customers retrieved successfully.'
-        );
+            foreach ($projects as $project) {
+                $state = $project->lifecycleState();
+                if (in_array($state, ['in_progress', 'on_hold', 'delivered_due'], true)) {
+                    $runningProjects++;
+                }
+
+                $deal = round((float) ($project->deal_value ?? 0), 2);
+                $paid = $project->paymentBooked();
+                $pending = $project->paymentPending();
+
+                $clientValue += $deal;
+                $clientPaid += $paid;
+                $clientPending += $pending;
+
+                $totalWorkAllTime += $deal;
+                $totalPaidAllTime += $paid;
+                $totalPendingAllTime += $pending;
+
+                $workDate = $project->start_date ?? $project->created_at;
+                if ($periodStart === null || ($workDate && $workDate->gte($periodStart))) {
+                    $workBookedPeriod += $deal;
+                }
+
+                if ($workDate && $workDate->year === $year) {
+                    $monthlyBuckets[$workDate->month]['work_booked'] += $deal;
+                }
+
+                foreach ($project->payments as $payment) {
+                    $pAmount = (float) $payment->amount;
+                    $pDate = $payment->payment_date ?? $payment->created_at;
+                    if ($periodStart === null || ($pDate && $pDate->gte($periodStart))) {
+                        $paymentBookedPeriod += $pAmount;
+                    }
+                    if ($pDate && $pDate->year === $year) {
+                        $monthlyBuckets[$pDate->month]['payment_booked'] += $pAmount;
+                    }
+                }
+            }
+
+            $paymentPercent = $clientValue > 0
+                ? (int) min(100, round(($clientPaid / $clientValue) * 100))
+                : ($clientPaid > 0 ? 100 : 0);
+
+            $primaryContact = $customer->contacts->firstWhere('is_primary', true)
+                ?? $customer->contacts->first();
+
+            return [
+                'model' => $customer,
+                'row' => array_merge((new CustomerResource($customer))->resolve(), [
+                    'display_name' => $customer->company ?: $customer->name,
+                    'primary_contact' => [
+                        'name' => $primaryContact?->name ?? $customer->name,
+                        'phone' => $primaryContact?->phone ?? $customer->phone,
+                        'email' => $primaryContact?->email ?? $customer->email,
+                    ],
+                    'owner' => $customer->assignedPerson ? [
+                        'id' => $customer->assignedPerson->id,
+                        'name' => $customer->assignedPerson->name,
+                        'avatar_url' => $customer->assignedPerson->avatar_url,
+                    ] : ($customer->creator ? [
+                        'id' => $customer->creator->id,
+                        'name' => $customer->creator->name,
+                        'avatar_url' => null,
+                    ] : null),
+                    'running_projects_count' => $runningProjects,
+                    'total_projects_count' => $projects->count(),
+                    'total_value' => round($clientValue, 2),
+                    'payment_booked' => round($clientPaid, 2),
+                    'payment_pending' => round($clientPending, 2),
+                    'payment_percent' => $paymentPercent,
+                ]),
+            ];
+        });
+
+        // Apply filters for the table rows
+        $statusFilter = $request->string('status')->trim()->value();
+        $assignedToFilter = $request->input('assigned_to');
+        $searchFilter = strtolower(trim((string) $request->input('search', '')));
+
+        $filtered = $enrichedAll->filter(function (array $entry) use ($statusFilter, $assignedToFilter, $searchFilter, $pendingOnly) {
+            /** @var Customer $c */
+            $c = $entry['model'];
+            $row = $entry['row'];
+
+            if ($statusFilter !== '' && $c->status !== $statusFilter) {
+                return false;
+            }
+            if ($assignedToFilter && (int) $c->assigned_to !== (int) $assignedToFilter) {
+                return false;
+            }
+            if ($pendingOnly && (float) $row['payment_pending'] <= 0) {
+                return false;
+            }
+            if ($searchFilter !== '') {
+                $hay = strtolower(implode(' ', array_filter([
+                    $c->name,
+                    $c->company,
+                    $c->email,
+                    $c->phone,
+                    $c->industry,
+                    implode(' ', $c->brands_list),
+                    $row['primary_contact']['name'] ?? '',
+                    $row['primary_contact']['phone'] ?? '',
+                ])));
+                if (! str_contains($hay, $searchFilter)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+
+        // Apply sorting
+        $sorted = match ($sort) {
+            'pending_desc' => $filtered->sortByDesc(fn ($e) => $e['row']['payment_pending']),
+            'mrr_desc' => $filtered->sortByDesc(fn ($e) => $e['row']['monthly_mrr']),
+            'name_asc' => $filtered->sortBy(fn ($e) => strtolower((string) $e['row']['display_name'])),
+            'newest' => $filtered->sortByDesc(fn ($e) => $e['model']->created_at?->timestamp ?? 0),
+            default => $filtered->sortByDesc(fn ($e) => [$e['row']['total_value'], $e['row']['monthly_mrr']]),
+        };
+
+        $perPage = 25;
+        $page = max(1, (int) $request->input('page', 1));
+        $total = $sorted->count();
+        $lastPage = max(1, (int) ceil($total / $perPage));
+        $pageItems = $sorted->slice(($page - 1) * $perPage, $perPage)->pluck('row')->values()->all();
+
+        $monthlyChart = collect($monthlyBuckets)->map(fn ($b) => [
+            'month' => $b['month'],
+            'label' => $b['label'],
+            'work_booked' => round($b['work_booked'], 2),
+            'payment_booked' => round($b['payment_booked'], 2),
+            'mrr' => round($b['mrr'], 2),
+        ])->values()->all();
+
+        return $this->sendResponse([
+            'data' => $pageItems,
+            'meta' => [
+                'current_page' => $page,
+                'last_page' => $lastPage,
+                'per_page' => $perPage,
+                'total' => $total,
+            ],
+            'overview' => [
+                'active_count' => $activeCount,
+                'inactive_count' => $inactiveCount,
+                'total_count' => $activeCount + $inactiveCount,
+                'mrr' => round($totalMrr, 2),
+                'work_booked' => round($workBookedPeriod, 2),
+                'payment_booked' => round($paymentBookedPeriod, 2),
+                'total_work_all_time' => round($totalWorkAllTime, 2),
+                'total_paid_all_time' => round($totalPaidAllTime, 2),
+                'pending' => round($totalPendingAllTime, 2),
+            ],
+            'monthly_chart' => $monthlyChart,
+            'period' => $period,
+        ], 'Customers retrieved successfully.');
     }
 
     /**
-     * Store a newly created resource in storage.
+     * Store a newly created customer.
      */
     public function store(StoreCustomerRequest $request)
     {
@@ -60,25 +280,224 @@ class CustomerController extends BaseApiController
 
         $customer = Customer::create([
             ...$data,
+            'monthly_mrr' => isset($data['monthly_mrr']) ? (float) $data['monthly_mrr'] : 0,
             'created_by' => Auth::id(),
+        ]);
+
+        // Seed primary contact automatically from the customer record
+        $customer->contacts()->create([
+            'name' => $customer->name,
+            'email' => $customer->email,
+            'phone' => $customer->phone,
+            'is_primary' => true,
+            'created_by' => Auth::id(),
+        ]);
+
+        CustomerActivity::create([
+            'customer_id' => $customer->id,
+            'user_id' => Auth::id(),
+            'action' => 'created',
+            'title' => 'Client created',
+            'description' => ($customer->company ?: $customer->name) . ' added to clients.',
         ]);
 
         return $this->sendResponse(new CustomerResource($customer), 'Customer created successfully.', 201);
     }
 
     /**
-     * Display the specified resource.
+     * Display rich client detail: financial summary, projects, unified payment book, contacts, timeline & invoices.
      */
-    public function show(Customer $customer)
+    public function show(Request $request, Customer $customer)
     {
         $this->authorize('view', $customer);
-        $customer->load(['creator', 'assignedPerson']);
+
+        $user = $request->user();
+        $customer->load([
+            'creator:id,name',
+            'assignedPerson:id,name,avatar,designation',
+            'contacts',
+            'activities.actor:id,name',
+            'projects' => fn ($q) => $q->with([
+                'members:id,name,avatar',
+                'tasks:id,project_id,status,assigned_to',
+                'tasks.assignee:id,name,avatar',
+                'payments.recorder:id,name',
+            ])->latest('id'),
+        ]);
+
+        $projectsPayload = [];
+        $paymentBook = [];
+        $totalValue = 0.0;
+        $totalPaid = 0.0;
+        $totalPending = 0.0;
+        $runningProjects = 0;
+
+        foreach ($customer->projects as $project) {
+            if ($project->status === 'archived') {
+                continue;
+            }
+
+            $state = $project->lifecycleState();
+            if (in_array($state, ['in_progress', 'on_hold', 'delivered_due'], true)) {
+                $runningProjects++;
+            }
+
+            $deal = round((float) ($project->deal_value ?? 0), 2);
+            $paid = $project->paymentBooked();
+            $pending = $project->paymentPending();
+            $payPct = $project->paymentPercent();
+
+            $totalValue += $deal;
+            $totalPaid += $paid;
+            $totalPending += $pending;
+
+            $totalTasks = $project->tasks->count();
+            $completedTasks = $project->tasks->where('status', 'completed')->count();
+            $workPct = $totalTasks > 0 ? (int) round(($completedTasks / $totalTasks) * 100) : 0;
+
+            $teamMap = [];
+            foreach ($project->members as $m) {
+                $teamMap[$m->id] = ['id' => $m->id, 'name' => $m->name, 'avatar_url' => $m->avatar_url];
+            }
+            foreach ($project->tasks as $t) {
+                if ($t->assignee && ! isset($teamMap[$t->assignee->id])) {
+                    $teamMap[$t->assignee->id] = ['id' => $t->assignee->id, 'name' => $t->assignee->name, 'avatar_url' => $t->assignee->avatar_url];
+                }
+            }
+
+            $projectsPayload[] = [
+                'id' => $project->id,
+                'title' => $project->title,
+                'status' => $project->status,
+                'lifecycle_state' => $state,
+                'lifecycle_label' => $project->lifecycleLabel(),
+                'start_date' => optional($project->start_date)->toDateString(),
+                'due_date' => optional($project->due_date)->toDateString(),
+                'work_percent' => $workPct,
+                'total_tasks' => $totalTasks,
+                'completed_tasks' => $completedTasks,
+                'deal_value' => $deal,
+                'payment_booked' => $paid,
+                'payment_pending' => $pending,
+                'payment_percent' => $payPct,
+                'is_fully_paid' => $project->isFullyPaid(),
+                'team' => array_values($teamMap),
+            ];
+
+            foreach ($project->payments as $payment) {
+                $paymentBook[] = [
+                    'id' => $payment->id,
+                    'project_id' => $project->id,
+                    'project_title' => $project->title,
+                    'amount' => round((float) $payment->amount, 2),
+                    'payment_date' => optional($payment->payment_date)->toDateString(),
+                    'payment_type' => $payment->payment_type,
+                    'label' => $payment->label,
+                    'payment_method' => $payment->payment_method,
+                    'recorded_by' => $payment->recorder?->name,
+                    'sort_ts' => $payment->payment_date?->timestamp ?? $payment->created_at?->timestamp ?? 0,
+                ];
+            }
+        }
+
+        usort($paymentBook, fn ($a, $b) => ($b['sort_ts'] <=> $a['sort_ts']) ?: ($b['id'] <=> $a['id']));
+
+        // Contacts: explicit contacts or fallback primary from customer row
+        $contactsPayload = $customer->contacts->map(fn (CustomerContact $c) => [
+            'id' => $c->id,
+            'name' => $c->name,
+            'email' => $c->email,
+            'phone' => $c->phone,
+            'designation' => $c->designation,
+            'is_primary' => (bool) $c->is_primary,
+        ])->values()->all();
+
+        // Unified timeline: explicit CustomerActivity + project creations + payments booked
+        $timeline = [];
+        foreach ($customer->activities as $act) {
+            $timeline[] = [
+                'id' => 'act-' . $act->id,
+                'action' => $act->action,
+                'title' => $act->title,
+                'description' => $act->description,
+                'actor' => $act->actor?->name,
+                'created_at' => optional($act->created_at)->toIso8601String(),
+                'sort_ts' => $act->created_at?->timestamp ?? 0,
+            ];
+        }
+        foreach ($customer->projects->take(10) as $project) {
+            $timeline[] = [
+                'id' => 'proj-' . $project->id,
+                'action' => 'project_created',
+                'title' => 'Project added',
+                'description' => $project->title,
+                'actor' => null,
+                'created_at' => optional($project->created_at)->toIso8601String(),
+                'sort_ts' => $project->created_at?->timestamp ?? 0,
+            ];
+        }
+        foreach (array_slice($paymentBook, 0, 10) as $pb) {
+            $timeline[] = [
+                'id' => 'pay-' . $pb['id'],
+                'action' => 'payment_booked',
+                'title' => 'Payment booked',
+                'description' => '₹' . number_format($pb['amount']) . ' on ' . $pb['project_title'],
+                'actor' => $pb['recorded_by'],
+                'created_at' => $pb['payment_date'],
+                'sort_ts' => $pb['sort_ts'],
+            ];
+        }
+        usort($timeline, fn ($a, $b) => $b['sort_ts'] <=> $a['sort_ts']);
+        $timeline = array_slice($timeline, 0, 20);
 
         $invoices = $customer->invoices()->latest()->take(6)->get();
+        $paymentPercent = $totalValue > 0
+            ? (int) min(100, round(($totalPaid / $totalValue) * 100))
+            : ($totalPaid > 0 ? 100 : 0);
+
+        $departments = Department::where('is_active', true)->orderBy('name')->pluck('name');
+        $employees = User::active()
+            ->where(function ($q) {
+                $q->whereNull('department')
+                    ->orWhereRaw('LOWER(department) != ?', ['sales']);
+            })
+            ->orderBy('name')
+            ->get(['id', 'name', 'department']);
 
         return $this->sendResponse([
-            'customer' => new CustomerResource($customer),
+            'customer' => array_merge((new CustomerResource($customer))->resolve(), [
+                'display_name' => $customer->company ?: $customer->name,
+                'owner' => $customer->assignedPerson ? [
+                    'id' => $customer->assignedPerson->id,
+                    'name' => $customer->assignedPerson->name,
+                    'avatar_url' => $customer->assignedPerson->avatar_url,
+                ] : ($customer->creator ? [
+                    'id' => $customer->creator->id,
+                    'name' => $customer->creator->name,
+                    'avatar_url' => null,
+                ] : null),
+            ]),
+            'summary' => [
+                'total_value' => round($totalValue, 2),
+                'payment_booked' => round($totalPaid, 2),
+                'payment_pending' => round($totalPending, 2),
+                'payment_percent' => $paymentPercent,
+                'monthly_mrr' => round((float) ($customer->monthly_mrr ?? 0), 2),
+                'running_projects_count' => $runningProjects,
+                'total_projects_count' => count($projectsPayload),
+            ],
+            'projects' => $projectsPayload,
+            'payment_book' => $paymentBook,
+            'contacts' => $contactsPayload,
+            'timeline' => $timeline,
             'invoices' => $invoices,
+            'departments' => $departments,
+            'employees' => $employees,
+            'abilities' => [
+                'edit' => $user->can('customers.edit'),
+                'delete' => $user->can('customers.delete'),
+                'create_project' => $user->can('create', Task::class) || $user->isAdmin(),
+            ],
             'metrics' => [
                 'total_invoiced' => (float) $customer->invoices()->sum('total_amount'),
                 'total_paid' => (float) $customer->invoices()->where('status', 'paid')->sum('total_amount'),
@@ -89,12 +508,16 @@ class CustomerController extends BaseApiController
     }
 
     /**
-     * Update the specified resource in storage.
+     * Update the specified customer.
      */
     public function update(UpdateCustomerRequest $request, Customer $customer)
     {
         $this->authorize('update', $customer);
         $data = $request->validated();
+
+        if (array_key_exists('monthly_mrr', $data)) {
+            $data['monthly_mrr'] = $data['monthly_mrr'] !== null ? (float) $data['monthly_mrr'] : 0;
+        }
 
         $customer->update($data);
 
@@ -102,7 +525,140 @@ class CustomerController extends BaseApiController
     }
 
     /**
-     * Remove the specified resource from storage.
+     * Quick update monthly recurring revenue (MRR) for a client.
+     */
+    public function updateMrr(Request $request, Customer $customer)
+    {
+        $this->authorize('update', $customer);
+
+        $validated = $request->validate([
+            'monthly_mrr' => 'required|numeric|min:0|max:999999999',
+        ]);
+
+        $old = (float) ($customer->monthly_mrr ?? 0);
+        $new = round((float) $validated['monthly_mrr'], 2);
+        $customer->update(['monthly_mrr' => $new]);
+
+        CustomerActivity::create([
+            'customer_id' => $customer->id,
+            'user_id' => $request->user()->id,
+            'action' => 'mrr_updated',
+            'title' => 'MRR updated',
+            'description' => 'Monthly retainer changed from ₹' . number_format($old) . ' to ₹' . number_format($new) . '/mo.',
+        ]);
+
+        return $this->sendResponse(['monthly_mrr' => $new], 'Client MRR updated.');
+    }
+
+    /**
+     * Toggle client active / inactive status.
+     */
+    public function toggleStatus(Request $request, Customer $customer)
+    {
+        $this->authorize('update', $customer);
+
+        $next = $customer->status === 'active' ? 'inactive' : 'active';
+        $customer->update(['status' => $next]);
+
+        CustomerActivity::create([
+            'customer_id' => $customer->id,
+            'user_id' => $request->user()->id,
+            'action' => 'status_changed',
+            'title' => $next === 'inactive' ? 'Client completed / archived' : 'Client reactivated',
+            'description' => 'Status set to ' . ucfirst($next) . '.',
+        ]);
+
+        return $this->sendResponse(['status' => $next], $next === 'inactive' ? 'Client marked inactive.' : 'Client reactivated.');
+    }
+
+    /**
+     * Contacts CRUD for a client.
+     */
+    public function storeContact(Request $request, Customer $customer)
+    {
+        $this->authorize('update', $customer);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:150',
+            'email' => 'nullable|email|max:190',
+            'phone' => 'nullable|string|max:40',
+            'designation' => 'nullable|string|max:120',
+            'is_primary' => 'nullable|boolean',
+        ]);
+
+        $isPrimary = (bool) ($validated['is_primary'] ?? false);
+        if ($isPrimary || $customer->contacts()->count() === 0) {
+            $isPrimary = true;
+            $customer->contacts()->update(['is_primary' => false]);
+        }
+
+        $contact = $customer->contacts()->create([
+            'name' => $validated['name'],
+            'email' => $validated['email'] ?? null,
+            'phone' => $validated['phone'] ?? null,
+            'designation' => $validated['designation'] ?? null,
+            'is_primary' => $isPrimary,
+            'created_by' => $request->user()->id,
+        ]);
+
+        CustomerActivity::create([
+            'customer_id' => $customer->id,
+            'user_id' => $request->user()->id,
+            'action' => 'contact_added',
+            'title' => 'Contact added',
+            'description' => "{$contact->name} added as a contact.",
+        ]);
+
+        return $this->sendResponse(['contact' => $contact], 'Contact added.', 201);
+    }
+
+    public function updateContact(Request $request, Customer $customer, CustomerContact $contact)
+    {
+        $this->authorize('update', $customer);
+        if ((int) $contact->customer_id !== (int) $customer->id) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'name' => 'sometimes|required|string|max:150',
+            'email' => 'nullable|email|max:190',
+            'phone' => 'nullable|string|max:40',
+            'designation' => 'nullable|string|max:120',
+            'is_primary' => 'sometimes|boolean',
+        ]);
+
+        if (! empty($validated['is_primary'])) {
+            $customer->contacts()->where('id', '!=', $contact->id)->update(['is_primary' => false]);
+        }
+
+        $contact->update($validated);
+
+        return $this->sendResponse(['contact' => $contact->fresh()], 'Contact updated.');
+    }
+
+    public function destroyContact(Request $request, Customer $customer, CustomerContact $contact)
+    {
+        $this->authorize('update', $customer);
+        if ((int) $contact->customer_id !== (int) $customer->id) {
+            abort(404);
+        }
+
+        $name = $contact->name;
+        $contact->delete();
+
+        CustomerActivity::create([
+            'customer_id' => $customer->id,
+            'user_id' => $request->user()->id,
+            'action' => 'contact_removed',
+            'title' => 'Contact removed',
+            'description' => "{$name} removed from contacts.",
+        ]);
+
+        return $this->sendResponse([], 'Contact removed.');
+    }
+
+    /**
+     * Remove the specified customer.
      */
     public function destroy(Customer $customer)
     {

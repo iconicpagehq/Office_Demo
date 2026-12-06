@@ -191,6 +191,16 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
         ->middleware('permission:customers.edit');
     Route::apiResource('customers', \App\Http\Controllers\Api\CustomerController::class)->only(['destroy'])
         ->middleware('permission:customers.delete');
+    Route::patch('customers/{customer}/mrr', [\App\Http\Controllers\Api\CustomerController::class, 'updateMrr'])
+        ->whereNumber('customer')->middleware('permission:customers.edit');
+    Route::patch('customers/{customer}/status', [\App\Http\Controllers\Api\CustomerController::class, 'toggleStatus'])
+        ->whereNumber('customer')->middleware('permission:customers.edit');
+    Route::post('customers/{customer}/contacts', [\App\Http\Controllers\Api\CustomerController::class, 'storeContact'])
+        ->whereNumber('customer')->middleware('permission:customers.edit');
+    Route::match(['put', 'patch'], 'customers/{customer}/contacts/{contact}', [\App\Http\Controllers\Api\CustomerController::class, 'updateContact'])
+        ->whereNumber('customer')->whereNumber('contact')->middleware('permission:customers.edit');
+    Route::delete('customers/{customer}/contacts/{contact}', [\App\Http\Controllers\Api\CustomerController::class, 'destroyContact'])
+        ->whereNumber('customer')->whereNumber('contact')->middleware('permission:customers.edit');
 
     // ---- Invoices -----------------------------------------------------------
     Route::get('invoices', [\App\Http\Controllers\InvoiceController::class, 'index'])

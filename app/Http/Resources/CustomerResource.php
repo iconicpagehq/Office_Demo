@@ -20,8 +20,10 @@ class CustomerResource extends JsonResource
             'email' => $this->email,
             'phone' => $this->phone,
             'company' => $this->company,
+            'industry' => $this->industry,
             'address' => $this->address,
             'status' => $this->status,
+            'monthly_mrr' => round((float) ($this->monthly_mrr ?? 0), 2),
             'department_id' => $this->department_id,
             'department' => $this->whenLoaded('department', function () {
                 return [
