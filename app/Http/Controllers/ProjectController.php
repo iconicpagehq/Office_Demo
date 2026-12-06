@@ -4,27 +4,64 @@ namespace App\Http\Controllers;
 
 use App\Models\Customer;
 use App\Models\Department;
+use App\Models\Invoice;
 use App\Models\Project;
+use App\Models\ProjectDeliverable;
+use App\Models\ProjectMilestone;
+use App\Models\ProjectPayment;
 use App\Models\Task;
 use App\Models\User;
 use App\Rbac\AuditLogger;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
 class ProjectController extends Controller
 {
     /**
-     * Projects board: every visible project as a card with its task checklist.
+     * Projects overview: KPI strip, client grouping, delivery/payment tracking, and task checklists.
      */
     public function index(Request $request)
     {
         $this->authorize('viewAny', Task::class);
 
         $user = $request->user();
-        $projects = Project::query()->forUser($user)->orderBy('title')->get();
+        $canViewFinance = $this->canViewFinance($user);
+        $period = $request->string('period', 'all')->trim()->value() ?: 'all';
 
-        $cards = $projects->map(function (Project $project) use ($user) {
-            $taskQuery = $project->tasks()->with(['assignee', 'subtasks']);
+        $projects = Project::query()
+            ->forUser($user)
+            ->with([
+                'customer:id,name,company',
+                'members:id,name,avatar,department,designation',
+                'payments',
+            ])
+            ->orderBy('title')
+            ->get();
+
+        $periodStart = match ($period) {
+            'today' => Carbon::today(),
+            'month' => Carbon::now()->startOfMonth(),
+            'quarter' => Carbon::now()->startOfQuarter(),
+            'year' => Carbon::now()->startOfYear(),
+            default => null,
+        };
+
+        $overviewCounts = [
+            'in_progress' => 0,
+            'delivered_due' => 0,
+            'completed' => 0,
+            'archived' => 0,
+            'all' => 0,
+            'work_booked' => 0.0,
+            'payment_booked' => 0.0,
+            'pending' => 0.0,
+        ];
+
+        $memberRosterMap = [];
+
+        $cards = $projects->map(function (Project $project) use ($user, $canViewFinance, $periodStart, &$overviewCounts, &$memberRosterMap) {
+            $taskQuery = $project->tasks()->with(['assignee:id,name,avatar,department,designation', 'subtasks']);
 
             if (! $user->isAdmin()) {
                 $taskQuery->where(function ($q) use ($user) {
@@ -49,8 +86,9 @@ class ProjectController extends Controller
 
             $itemsTotal = 0;
             $itemsDone = 0;
+            $openTasks = 0;
 
-            $taskPayloads = $tasks->map(function (Task $task) use ($user, &$itemsTotal, &$itemsDone) {
+            $taskPayloads = $tasks->map(function (Task $task) use ($user, &$itemsTotal, &$itemsDone, &$openTasks) {
                 $subtaskCount = $task->subtasks->count();
                 $subtaskDone = $task->subtasks->where('is_completed', true)->count();
 
@@ -60,6 +98,10 @@ class ProjectController extends Controller
                 } else {
                     $itemsTotal += 1;
                     $itemsDone += $task->isCompleted() ? 1 : 0;
+                }
+
+                if (! in_array($task->status, ['completed', 'cancelled'], true)) {
+                    $openTasks++;
                 }
 
                 return [
@@ -86,18 +128,80 @@ class ProjectController extends Controller
                 ];
             })->values();
 
-            return [
+            // Merge explicit project_members with task assignees
+            $team = $this->resolveProjectTeam($project, $tasks);
+            foreach ($team as $member) {
+                $memberRosterMap[$member['id']] = [
+                    'id' => $member['id'],
+                    'name' => $member['name'],
+                    'department' => $member['department'],
+                ];
+            }
+
+            $lifecycleState = $project->lifecycleState();
+            $dealValue = round((float) ($project->deal_value ?? 0), 2);
+            $paymentBooked = $project->paymentBooked();
+            $paymentPending = $project->paymentPending();
+            $paymentPercent = $project->paymentPercent();
+
+            // Update overview counters
+            if ($lifecycleState === 'archived') {
+                $overviewCounts['archived']++;
+            } else {
+                $overviewCounts['all']++;
+                if ($lifecycleState === 'completed') {
+                    $overviewCounts['completed']++;
+                } elseif ($lifecycleState === 'delivered_due') {
+                    $overviewCounts['delivered_due']++;
+                } else {
+                    $overviewCounts['in_progress']++;
+                }
+
+                if ($canViewFinance) {
+                    $inPeriodForWork = $periodStart === null
+                        || ($project->created_at && $project->created_at->gte($periodStart))
+                        || ($project->start_date && $project->start_date->gte($periodStart));
+
+                    if ($inPeriodForWork) {
+                        $overviewCounts['work_booked'] += $dealValue;
+                        $overviewCounts['pending'] += $paymentPending;
+                    }
+
+                    $periodPaid = $periodStart === null
+                        ? $paymentBooked
+                        : round((float) $project->payments
+                            ->filter(fn (ProjectPayment $p) => $p->payment_date && $p->payment_date->gte($periodStart))
+                            ->sum('amount'), 2);
+                    $overviewCounts['payment_booked'] += $periodPaid;
+                }
+            }
+
+            $clientLabel = $project->customer?->company
+                ?: $project->customer?->name
+                ?: $project->client_name
+                ?: 'Internal / Unassigned';
+
+            $payload = [
                 'id' => $project->id,
                 'title' => $project->title,
                 'description' => $project->description,
                 'client_name' => $project->client_name,
+                'customer_id' => $project->customer_id,
+                'customer_name' => $project->customer?->name,
+                'client_label' => $clientLabel,
                 'department' => $project->department,
                 'color' => $project->color,
                 'status' => $project->status,
+                'lifecycle_state' => $lifecycleState,
+                'lifecycle_label' => $project->lifecycleLabel(),
+                'start_date' => optional($project->start_date)->toDateString(),
                 'due_date' => optional($project->due_date)->toDateString(),
+                'delivered_at' => optional($project->delivered_at)->toIso8601String(),
                 'can_manage' => $project->canBeManagedBy($user),
+                'team' => $team,
                 'stats' => [
                     'total_tasks' => $tasks->count(),
+                    'open_tasks' => $openTasks,
                     'completed_tasks' => $tasks->filter(fn (Task $task) => $task->isCompleted())->count(),
                     'items_total' => $itemsTotal,
                     'items_done' => $itemsDone,
@@ -105,22 +209,55 @@ class ProjectController extends Controller
                 ],
                 'tasks' => $taskPayloads,
             ];
+
+            if ($canViewFinance) {
+                $payload['deal_value'] = $dealValue;
+                $payload['payment_booked'] = $paymentBooked;
+                $payload['payment_pending'] = $paymentPending;
+                $payload['payment_percent'] = $paymentPercent;
+                $payload['is_fully_paid'] = $project->isFullyPaid();
+            }
+
+            return $payload;
         })->values();
+
+        $overviewCounts['work_booked'] = round($overviewCounts['work_booked'], 2);
+        $overviewCounts['payment_booked'] = round($overviewCounts['payment_booked'], 2);
+        $overviewCounts['pending'] = round($overviewCounts['pending'], 2);
+
+        $customers = $user->can('client_reporting.manage') || $canViewFinance
+            ? Customer::query()->orderBy('name')->get(['id', 'name', 'company'])
+            : collect();
+
+        $assignableEmployees = User::active()
+            ->where(function ($q) {
+                $q->whereNull('department')
+                    ->orWhereRaw('LOWER(department) != ?', ['sales']);
+            })
+            ->orderBy('name')
+            ->get(['id', 'name', 'department', 'designation']);
 
         return response()->json([
             'success' => true,
             'data' => [
                 'projects' => $cards,
-                'departments' => \App\Models\Department::where('is_active', true)->orderBy('name')->pluck('name'),
+                'overview' => $overviewCounts,
+                'period' => $period,
+                'departments' => Department::where('is_active', true)->orderBy('name')->pluck('name'),
+                'customers' => $customers,
+                'employees' => $assignableEmployees,
+                'team_filter_members' => collect($memberRosterMap)->sortBy('name')->values(),
                 'abilities' => [
                     'create' => $user->can('create', Task::class),
+                    'finance' => $canViewFinance,
+                    'manage_portal' => $user->can('client_reporting.manage'),
                 ],
             ],
         ]);
     }
 
     /**
-     * Display a project and its work tasks checklist.
+     * Display a project with financial tracking, payments, team, milestones, deliverables, board & calendar data.
      */
     public function show(Request $request, Project $project)
     {
@@ -132,10 +269,21 @@ class ProjectController extends Controller
             abort(403, 'Access denied. You do not have permission to view projects from another department.');
         }
 
+        $canViewFinance = $this->canViewFinance($user);
         $isManager = $user->isAdmin() || $user->isManager() || $user->can('tasks.create') || $user->subordinates()->exists();
-        $customers = Customer::query()->forUser($user)->orderBy('name')->get(['id', 'name']);
+        $customers = Customer::query()->forUser($user)->orderBy('name')->get(['id', 'name', 'company']);
 
-        // Assignable staff for Add/Edit task modals
+        $project->load([
+            'customer:id,name,company',
+            'members:id,name,email,avatar,department,designation',
+            'payments.recorder:id,name',
+            'milestones.creator:id,name',
+            'deliverables.approver:id,name',
+            'deliverables.creator:id,name',
+            'invoices' => fn ($q) => $q->with('payments')->orderByDesc('invoice_date'),
+        ]);
+
+        // Assignable staff for Add/Edit task & Team modals
         $employeeQuery = User::active()->with('roles')
             ->where(function ($q) {
                 $q->whereNull('department')
@@ -159,7 +307,6 @@ class ProjectController extends Controller
 
         $employees = $employeeQuery->orderBy('name')->get();
 
-        // Business rule: Regular employees cannot assign tasks to managers or administrators
         if (! $user->isAdmin() && ! $user->isManager()) {
             $employees = $employees->filter(function ($emp) use ($user) {
                 if ($emp->id === $user->id) {
@@ -174,13 +321,14 @@ class ProjectController extends Controller
                 return true;
             })->values();
         }
+
         $departments = Department::where('is_active', true)->orderBy('name')->pluck('name');
         if ($departments->isEmpty()) {
             $departments = User::active()->whereNotNull('department')->distinct()->pluck('department');
         }
 
-        // Tasks query for this project
-        $taskQuery = $project->tasks()->with([
+        // Base tasks query for this project
+        $baseTaskQuery = $project->tasks()->with([
                 'assignee',
                 'creator',
                 'workLogs',
@@ -192,10 +340,9 @@ class ProjectController extends Controller
                 'subtasks as subtasks_done_count' => fn ($q) => $q->where('is_completed', true),
             ]);
 
-        // Non-admins only see tasks belonging to their department/team
         if (! $user->isAdmin()) {
             $teamMemberIds = $employees->pluck('id')->push($user->id)->unique()->all();
-            $taskQuery->where(function ($q) use ($teamMemberIds, $user) {
+            $baseTaskQuery->where(function ($q) use ($teamMemberIds, $user) {
                 $q->whereIn('assigned_to', $teamMemberIds)
                   ->orWhere('assigned_by', $user->id);
                 if ($user->department) {
@@ -203,6 +350,15 @@ class ProjectController extends Controller
                 }
             });
         }
+
+        // Unfiltered tasks for Board / Calendar / Overall project completion
+        $allTasksCollection = (clone $baseTaskQuery)
+            ->orderByRaw('due_date IS NULL, due_date ASC')
+            ->latest('id')
+            ->get();
+
+        // Filtered query for Tasks list tab
+        $taskQuery = clone $baseTaskQuery;
 
         if ($request->filled('status')) {
             $taskQuery->where('status', $request->input('status'));
@@ -233,90 +389,169 @@ class ProjectController extends Controller
             });
         }
 
-        // Metrics scoped to this user's visible tasks
-        $statsQuery = (clone $taskQuery);
-        $totalTasks = (clone $statsQuery)->count();
-        $completedTasks = (clone $statsQuery)->where('status', 'completed')->count();
-        $pendingTasks = (clone $statsQuery)->where('status', 'pending')->count();
-        $inProgressTasks = (clone $statsQuery)->where('status', 'in_progress')->count();
+        $totalTasks = $allTasksCollection->count();
+        $completedTasks = $allTasksCollection->where('status', 'completed')->count();
+        $pendingTasks = $allTasksCollection->whereIn('status', ['open', 'pending'])->count();
+        $inProgressTasks = $allTasksCollection->where('status', 'in_progress')->count();
+        $inReviewTasks = $allTasksCollection->where('status', 'in_review')->count();
         $completion = $totalTasks > 0 ? (int) round(($completedTasks / $totalTasks) * 100) : 0;
 
-        $perPage = (int) $request->input('per_page', 10);
+        $perPage = (int) $request->input('per_page', 15);
         if (! in_array($perPage, [10, 15, 25, 50, 100], true)) {
-            $perPage = 10;
+            $perPage = 15;
         }
 
         $tasks = $taskQuery->orderByRaw("CASE 
                 WHEN status = 'in_progress' THEN 1 
-                WHEN status = 'pending' THEN 2 
-                WHEN status = 'completed' THEN 3 
-                ELSE 4 END")
-            ->orderByRaw("due_date IS NULL, due_date ASC")
+                WHEN status IN ('open', 'pending') THEN 2 
+                WHEN status = 'in_review' THEN 3
+                WHEN status = 'completed' THEN 4 
+                ELSE 5 END")
+            ->orderByRaw('due_date IS NULL, due_date ASC')
             ->latest('id')
             ->paginate($perPage)
             ->withQueryString();
+
+        $serializeTask = fn (Task $t) => [
+            'id' => $t->id,
+            'title' => $t->title,
+            'description' => $t->description,
+            'status' => $t->status,
+            'status_label' => $t->statusLabel(),
+            'priority' => $t->priority,
+            'priority_label' => $t->priorityLabel(),
+            'progress' => (int) $t->progress,
+            'subtasks_total' => (int) $t->subtasks_count,
+            'subtasks_done' => (int) $t->subtasks_done_count,
+            'subtasks' => $t->subtasks->map(fn ($subtask) => [
+                'id' => $subtask->id,
+                'task_id' => $subtask->task_id,
+                'title' => $subtask->title,
+                'is_completed' => (bool) $subtask->is_completed,
+                'sort_order' => (int) $subtask->sort_order,
+            ])->values(),
+            'start_date' => optional($t->start_date)->toDateString(),
+            'due_date' => optional($t->due_date)->toDateString(),
+            'is_overdue' => $t->isOverdue(),
+            'can_update' => $user->can('update', $t),
+            'assignee' => $t->assignee ? [
+                'id' => $t->assignee->id,
+                'name' => $t->assignee->name,
+                'avatar_url' => $t->assignee->avatar_url,
+            ] : null,
+        ];
+
+        $team = $this->resolveProjectTeam($project, $allTasksCollection);
+
+        $clientLabel = $project->customer?->company
+            ?: $project->customer?->name
+            ?: $project->client_name
+            ?: null;
+
+        $projectPayload = [
+            'id' => $project->id,
+            'title' => $project->title,
+            'description' => $project->description,
+            'client_name' => $project->client_name,
+            'client_label' => $clientLabel,
+            'department' => $project->department,
+            'color' => $project->color,
+            'status' => $project->status,
+            'lifecycle_state' => $project->lifecycleState(),
+            'lifecycle_label' => $project->lifecycleLabel(),
+            'start_date' => optional($project->start_date)->toDateString(),
+            'due_date' => optional($project->due_date)->toDateString(),
+            'delivered_at' => optional($project->delivered_at)->toIso8601String(),
+            'customer_id' => $project->customer_id,
+            'customer_name' => $project->customer?->name,
+            'client_visible' => (bool) $project->client_visible,
+            'client_update' => $project->client_update,
+            'created_at' => optional($project->created_at)->toIso8601String(),
+            'can_manage' => $project->canBeManagedBy($user),
+        ];
+
+        $paymentsPayload = [];
+        $invoicesPayload = [];
+        if ($canViewFinance) {
+            $projectPayload['deal_value'] = round((float) ($project->deal_value ?? 0), 2);
+            $projectPayload['payment_booked'] = $project->paymentBooked();
+            $projectPayload['payment_pending'] = $project->paymentPending();
+            $projectPayload['payment_percent'] = $project->paymentPercent();
+            $projectPayload['is_fully_paid'] = $project->isFullyPaid();
+
+            $paymentsPayload = $project->payments->map(fn (ProjectPayment $p) => [
+                'id' => $p->id,
+                'amount' => round((float) $p->amount, 2),
+                'payment_date' => optional($p->payment_date)->toDateString(),
+                'payment_type' => $p->payment_type,
+                'label' => $p->label,
+                'payment_method' => $p->payment_method,
+                'notes' => $p->notes,
+                'recorded_by' => $p->recorder?->name,
+            ])->values()->all();
+
+            // Linked project invoices OR customer invoices if customer is linked
+            $invoicesPayload = $project->invoices->map(fn (Invoice $inv) => [
+                'id' => $inv->id,
+                'invoice_number' => $inv->invoice_number,
+                'invoice_date' => optional($inv->invoice_date)->toDateString(),
+                'due_date' => optional($inv->due_date)->toDateString(),
+                'total_amount' => round((float) $inv->total_amount, 2),
+                'paid_amount' => round((float) $inv->getPaidAmount(), 2),
+                'status' => $inv->status,
+            ])->values()->all();
+        }
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
                 'data' => [
-                    'project' => [
-                        'id' => $project->id,
-                        'title' => $project->title,
-                        'description' => $project->description,
-                        'client_name' => $project->client_name,
-                        'department' => $project->department,
-                        'color' => $project->color,
-                        'status' => $project->status,
-                        'due_date' => optional($project->due_date)->toDateString(),
-                        'customer_id' => $project->customer_id,
-                        'client_visible' => (bool) $project->client_visible,
-                        'client_update' => $project->client_update,
-                        'created_at' => optional($project->created_at)->toIso8601String(),
-                        'can_manage' => $project->canBeManagedBy($user),
-                    ],
-                    'tasks' => $tasks->through(fn (Task $t) => [
-                        'id' => $t->id,
-                        'title' => $t->title,
-                        'status' => $t->status,
-                        'status_label' => $t->statusLabel(),
-                        'priority' => $t->priority,
-                        'priority_label' => $t->priorityLabel(),
-                        'progress' => (int) $t->progress,
-                        'subtasks_total' => (int) $t->subtasks_count,
-                        'subtasks_done' => (int) $t->subtasks_done_count,
-                        'subtasks' => $t->subtasks->map(fn ($subtask) => [
-                            'id' => $subtask->id,
-                            'task_id' => $subtask->task_id,
-                            'title' => $subtask->title,
-                            'is_completed' => (bool) $subtask->is_completed,
-                            'sort_order' => (int) $subtask->sort_order,
-                        ])->values(),
-                        'due_date' => optional($t->due_date)->toDateString(),
-                        'is_overdue' => $t->isOverdue(),
-                        'can_update' => $user->can('update', $t),
-                        'assignee' => $t->assignee ? [
-                            'id' => $t->assignee->id,
-                            'name' => $t->assignee->name,
-                            'avatar_url' => $t->assignee->avatar_url,
-                        ] : null,
-                    ]),
+                    'project' => $projectPayload,
+                    'tasks' => $tasks->through($serializeTask),
+                    'all_tasks' => $allTasksCollection->map($serializeTask)->values(),
+                    'payments' => $paymentsPayload,
+                    'invoices' => $invoicesPayload,
+                    'milestones' => $project->milestones->map(fn (ProjectMilestone $m) => [
+                        'id' => $m->id,
+                        'title' => $m->title,
+                        'due_date' => optional($m->due_date)->toDateString(),
+                        'amount' => $m->amount !== null ? round((float) $m->amount, 2) : null,
+                        'status' => $m->status,
+                        'completed_at' => optional($m->completed_at)->toIso8601String(),
+                        'notes' => $m->notes,
+                    ])->values(),
+                    'deliverables' => $project->deliverables->map(fn (ProjectDeliverable $d) => [
+                        'id' => $d->id,
+                        'title' => $d->title,
+                        'description' => $d->description,
+                        'status' => $d->status,
+                        'proof_url' => $d->proof_url,
+                        'due_date' => optional($d->due_date)->toDateString(),
+                        'approved_at' => optional($d->approved_at)->toIso8601String(),
+                        'approved_by' => $d->approver?->name,
+                    ])->values(),
+                    'team' => $team,
                     'employees' => $employees->map(fn (User $u) => [
                         'id' => $u->id,
                         'name' => $u->name,
                         'department' => $u->department,
+                        'designation' => $u->designation,
                     ])->values(),
                     'departments' => $departments,
                     'customers' => $customers,
                     'is_manager' => $isManager,
                     'abilities' => [
                         'create' => $user->can('create', Task::class),
+                        'manage' => $project->canBeManagedBy($user),
+                        'finance' => $canViewFinance,
+                        'book_payment' => $this->canBookPayment($user),
                     ],
                     'stats' => [
                         'total' => $totalTasks,
                         'completed' => $completedTasks,
                         'pending' => $pendingTasks,
                         'in_progress' => $inProgressTasks,
+                        'in_review' => $inReviewTasks,
                         'completion' => $completion,
                     ],
                 ],
@@ -348,21 +583,32 @@ class ProjectController extends Controller
 
         $user = $request->user();
         $canManagePortal = $user->can('client_reporting.manage');
+        $canViewFinance = $this->canViewFinance($user);
+
         $rules = [
             'title' => 'required|string|max:150',
             'description' => 'nullable|string',
             'client_name' => 'nullable|string|max:150',
             'department' => 'nullable|string|max:60',
             'color' => 'nullable|string|in:indigo,violet,emerald,amber,rose,sky',
+            'start_date' => 'nullable|date',
             'due_date' => 'nullable|date',
             'status' => 'nullable|in:active,completed,on_hold,archived',
+            'team_member_ids' => 'nullable|array',
+            'team_member_ids.*' => 'integer|exists:users,id',
+            'lead_user_id' => 'nullable|integer|exists:users,id',
         ];
+
+        if ($canViewFinance) {
+            $rules['deal_value'] = 'nullable|numeric|min:0|max:999999999';
+            $rules['customer_id'] = 'nullable|integer|exists:customers,id';
+        }
 
         if ($canManagePortal) {
             $rules['customer_id'] = 'nullable|integer|exists:customers,id';
             $rules['client_visible'] = 'nullable|boolean';
             $rules['client_update'] = 'nullable|string|max:5000';
-        } elseif ($request->hasAny(['customer_id', 'client_visible', 'client_update', 'client_updated_at'])) {
+        } elseif (! $canViewFinance && $request->hasAny(['customer_id', 'client_visible', 'client_update', 'client_updated_at'])) {
             abort(403, 'Client portal settings require client reporting access.');
         }
 
@@ -375,34 +621,53 @@ class ProjectController extends Controller
             'client_name' => $validated['client_name'] ?? null,
             'department' => $department,
             'color' => $validated['color'] ?? 'indigo',
+            'start_date' => $validated['start_date'] ?? null,
             'due_date' => $validated['due_date'] ?? null,
+            'deal_value' => $canViewFinance ? (float) ($validated['deal_value'] ?? 0) : 0,
             'status' => $validated['status'] ?? 'active',
             'created_by' => $user->id,
         ];
 
-        if ($canManagePortal) {
+        if ($canManagePortal || $canViewFinance) {
             $customerId = $validated['customer_id'] ?? null;
             if ($customerId !== null) {
-                $customer = Customer::query()->forUser($user)->find($customerId);
+                $customer = $user->isAdmin()
+                    ? Customer::find($customerId)
+                    : Customer::query()->forUser($user)->find($customerId);
                 if ($customer === null) {
                     throw ValidationException::withMessages(['customer_id' => 'Select a customer you are authorized to manage.']);
                 }
-                $attributes['client_name'] = $attributes['client_name'] ?: $customer->name;
+                $attributes['customer_id'] = $customer->id;
+                $attributes['client_name'] = $attributes['client_name'] ?: ($customer->company ?: $customer->name);
             }
+        }
 
+        if ($canManagePortal) {
+            $customerId = $attributes['customer_id'] ?? null;
             $clientVisible = (bool) ($validated['client_visible'] ?? false);
             if ($clientVisible && $customerId === null) {
                 throw ValidationException::withMessages(['client_visible' => 'Select a customer before sharing this project in the client portal.']);
             }
 
             $clientUpdate = trim((string) ($validated['client_update'] ?? '')) ?: null;
-            $attributes['customer_id'] = $customerId;
             $attributes['client_visible'] = $clientVisible;
             $attributes['client_update'] = $clientUpdate;
             $attributes['client_updated_at'] = $clientUpdate !== null ? now() : null;
         }
 
         $project = Project::create($attributes);
+
+        // Attach initial team members & lead if provided
+        $memberSync = [];
+        foreach ((array) ($validated['team_member_ids'] ?? []) as $uid) {
+            $memberSync[(int) $uid] = ['role' => 'member'];
+        }
+        if (! empty($validated['lead_user_id'])) {
+            $memberSync[(int) $validated['lead_user_id']] = ['role' => 'lead'];
+        }
+        if ($memberSync !== []) {
+            $project->members()->sync($memberSync);
+        }
 
         if ($canManagePortal) {
             AuditLogger::record('project_client_portal_updated', 'projects', $project->getKey(), null, [
@@ -437,21 +702,29 @@ class ProjectController extends Controller
         }
 
         $canManagePortal = $user->can('client_reporting.manage');
+        $canViewFinance = $this->canViewFinance($user);
+
         $rules = [
             'title' => 'required|string|max:150',
             'description' => 'nullable|string',
             'client_name' => 'nullable|string|max:150',
             'department' => 'nullable|string|max:60',
             'color' => 'nullable|string|in:indigo,violet,emerald,amber,rose,sky',
+            'start_date' => 'nullable|date',
             'due_date' => 'nullable|date',
             'status' => 'required|in:active,completed,on_hold,archived',
         ];
+
+        if ($canViewFinance) {
+            $rules['deal_value'] = 'nullable|numeric|min:0|max:999999999';
+            $rules['customer_id'] = 'nullable|integer|exists:customers,id';
+        }
 
         if ($canManagePortal) {
             $rules['customer_id'] = 'nullable|integer|exists:customers,id';
             $rules['client_visible'] = 'nullable|boolean';
             $rules['client_update'] = 'nullable|string|max:5000';
-        } elseif ($request->hasAny(['customer_id', 'client_visible', 'client_update', 'client_updated_at'])) {
+        } elseif (! $canViewFinance && $request->hasAny(['customer_id', 'client_visible', 'client_update', 'client_updated_at'])) {
             abort(403, 'Client portal settings require client reporting access.');
         }
 
@@ -462,6 +735,12 @@ class ProjectController extends Controller
             unset($validated['department']);
         }
 
+        if (! $canViewFinance) {
+            unset($validated['deal_value']);
+        } elseif (array_key_exists('deal_value', $validated)) {
+            $validated['deal_value'] = (float) ($validated['deal_value'] ?? 0);
+        }
+
         $oldPortal = [
             'customer_id' => $project->customer_id,
             'client_visible' => (bool) $project->client_visible,
@@ -469,17 +748,23 @@ class ProjectController extends Controller
             'client_updated_at' => $project->client_updated_at?->toDateTimeString(),
         ];
 
-        if ($canManagePortal) {
+        if ($canManagePortal || $canViewFinance) {
             $customerId = $request->has('customer_id')
                 ? ($request->input('customer_id') !== null && $request->input('customer_id') !== '' ? (int) $request->input('customer_id') : null)
                 : $project->customer_id;
             if ($customerId !== null && $request->has('customer_id')) {
-                $customer = Customer::query()->forUser($user)->find($customerId);
+                $customer = $user->isAdmin()
+                    ? Customer::find($customerId)
+                    : Customer::query()->forUser($user)->find($customerId);
                 if ($customer === null) {
                     throw ValidationException::withMessages(['customer_id' => 'Select a customer you are authorized to manage.']);
                 }
             }
+            $validated['customer_id'] = $customerId;
+        }
 
+        if ($canManagePortal) {
+            $customerId = $validated['customer_id'] ?? $project->customer_id;
             $clientVisible = $request->boolean('client_visible');
             if ($clientVisible && $customerId === null) {
                 throw ValidationException::withMessages(['client_visible' => 'Select a customer before sharing this project in the client portal.']);
@@ -491,13 +776,14 @@ class ProjectController extends Controller
                 $clientUpdatedAt = $clientUpdate !== null ? now() : null;
             }
 
-            $validated['customer_id'] = $customerId;
             $validated['client_visible'] = $clientVisible;
             $validated['client_update'] = $clientUpdate;
             $validated['client_updated_at'] = $clientUpdatedAt;
         }
 
         $project->update($validated);
+        $project->refresh();
+        $project->syncCompletionState();
 
         if ($canManagePortal) {
             $newPortal = [
@@ -514,12 +800,347 @@ class ProjectController extends Controller
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'project' => $project,
+                'project' => $project->fresh(),
                 'message' => "Project \"{$project->title}\" updated successfully.",
             ]);
         }
 
         return back()->with('success', "Project \"{$project->title}\" updated successfully.");
+    }
+
+    /**
+     * Mark work as delivered (or reopen delivery).
+     * Automatically marks project completed only if full payment is already booked.
+     */
+    public function toggleDelivered(Request $request, Project $project)
+    {
+        $user = $request->user();
+        if (! $project->canBeManagedBy($user)) {
+            abort(403, 'Access denied.');
+        }
+
+        if ($project->delivered_at !== null) {
+            $project->forceFill([
+                'delivered_at' => null,
+                'status' => $project->status === 'archived' ? 'archived' : 'active',
+            ])->save();
+            $message = 'Project reopened as In Progress.';
+        } else {
+            $project->forceFill(['delivered_at' => now()])->save();
+            $project->refresh();
+            $project->syncCompletionState();
+
+            $message = $project->lifecycleState() === 'completed'
+                ? 'Work delivered and full payment received — project marked Completed.'
+                : 'Work marked delivered. Project will complete automatically once full payment is booked.';
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'data' => [
+                'lifecycle_state' => $project->lifecycleState(),
+                'lifecycle_label' => $project->lifecycleLabel(),
+                'status' => $project->status,
+                'delivered_at' => optional($project->delivered_at)->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * Archive or unarchive a project.
+     */
+    public function toggleArchive(Request $request, Project $project)
+    {
+        $user = $request->user();
+        if (! $project->canBeManagedBy($user)) {
+            abort(403, 'Access denied.');
+        }
+
+        if ($project->status === 'archived') {
+            $project->forceFill(['status' => 'active'])->save();
+            $project->refresh();
+            $project->syncCompletionState();
+            $message = 'Project restored from archive.';
+        } else {
+            $project->forceFill(['status' => 'archived'])->save();
+            $message = 'Project archived.';
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'data' => ['status' => $project->status, 'lifecycle_state' => $project->lifecycleState()],
+        ]);
+    }
+
+    /**
+     * Book a payment against a project.
+     */
+    public function storePayment(Request $request, Project $project)
+    {
+        $user = $request->user();
+        if (! $this->canBookPayment($user) || ! $project->canBeManagedBy($user)) {
+            abort(403, 'You do not have permission to book payments for this project.');
+        }
+
+        $validated = $request->validate([
+            'amount' => 'required|numeric|min:1|max:999999999',
+            'payment_date' => 'required|date',
+            'payment_type' => 'required|in:upfront,milestone,final,partial,other',
+            'label' => 'nullable|string|max:150',
+            'payment_method' => 'nullable|in:bank_transfer,upi,card,cash,cheque,other',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $payment = $project->payments()->create([
+            'amount' => $validated['amount'],
+            'payment_date' => $validated['payment_date'],
+            'payment_type' => $validated['payment_type'],
+            'label' => $validated['label'] ?? null,
+            'payment_method' => $validated['payment_method'] ?? 'bank_transfer',
+            'notes' => $validated['notes'] ?? null,
+            'recorded_by' => $user->id,
+        ]);
+
+        $project->unsetRelation('payments');
+        $project->syncCompletionState();
+
+        AuditLogger::record('project_payment_booked', 'projects', $project->getKey(), null, [
+            'payment_id' => $payment->id,
+            'amount' => (float) $payment->amount,
+            'payment_type' => $payment->payment_type,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Payment booked successfully.',
+            'data' => ['payment_id' => $payment->id],
+        ], 201);
+    }
+
+    /**
+     * Remove a booked project payment.
+     */
+    public function destroyPayment(Request $request, Project $project, ProjectPayment $payment)
+    {
+        $user = $request->user();
+        if (! $this->canBookPayment($user) || ! $project->canBeManagedBy($user) || (int) $payment->project_id !== (int) $project->id) {
+            abort(403, 'Access denied.');
+        }
+
+        $payment->delete();
+        $project->unsetRelation('payments');
+        $project->syncCompletionState();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Payment entry removed.',
+        ]);
+    }
+
+    /**
+     * Milestones CRUD.
+     */
+    public function storeMilestone(Request $request, Project $project)
+    {
+        $user = $request->user();
+        if (! $project->canBeAccessedBy($user)) {
+            abort(403, 'Access denied.');
+        }
+
+        $validated = $request->validate([
+            'title' => 'required|string|max:180',
+            'due_date' => 'nullable|date',
+            'amount' => 'nullable|numeric|min:0|max:999999999',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $milestone = $project->milestones()->create([
+            'title' => $validated['title'],
+            'due_date' => $validated['due_date'] ?? null,
+            'amount' => $this->canViewFinance($user) ? ($validated['amount'] ?? null) : null,
+            'status' => 'pending',
+            'notes' => $validated['notes'] ?? null,
+            'sort_order' => $project->milestones()->count(),
+            'created_by' => $user->id,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Milestone added.',
+            'data' => ['milestone' => $milestone],
+        ], 201);
+    }
+
+    public function updateMilestone(Request $request, Project $project, ProjectMilestone $milestone)
+    {
+        $user = $request->user();
+        if (! $project->canBeAccessedBy($user) || (int) $milestone->project_id !== (int) $project->id) {
+            abort(403, 'Access denied.');
+        }
+
+        $validated = $request->validate([
+            'title' => 'sometimes|required|string|max:180',
+            'due_date' => 'nullable|date',
+            'amount' => 'nullable|numeric|min:0|max:999999999',
+            'status' => 'sometimes|required|in:pending,in_progress,completed',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        if (! $this->canViewFinance($user)) {
+            unset($validated['amount']);
+        }
+
+        if (isset($validated['status'])) {
+            $validated['completed_at'] = $validated['status'] === 'completed' ? now() : null;
+        }
+
+        $milestone->update($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Milestone updated.',
+        ]);
+    }
+
+    public function destroyMilestone(Request $request, Project $project, ProjectMilestone $milestone)
+    {
+        $user = $request->user();
+        if (! $project->canBeManagedBy($user) || (int) $milestone->project_id !== (int) $project->id) {
+            abort(403, 'Access denied.');
+        }
+
+        $milestone->delete();
+
+        return response()->json(['success' => true, 'message' => 'Milestone deleted.']);
+    }
+
+    /**
+     * Deliverables CRUD.
+     */
+    public function storeDeliverable(Request $request, Project $project)
+    {
+        $user = $request->user();
+        if (! $project->canBeAccessedBy($user)) {
+            abort(403, 'Access denied.');
+        }
+
+        $validated = $request->validate([
+            'title' => 'required|string|max:180',
+            'description' => 'nullable|string|max:1000',
+            'proof_url' => 'nullable|url|max:500',
+            'due_date' => 'nullable|date',
+        ]);
+
+        $deliverable = $project->deliverables()->create([
+            'title' => $validated['title'],
+            'description' => $validated['description'] ?? null,
+            'proof_url' => $validated['proof_url'] ?? null,
+            'due_date' => $validated['due_date'] ?? null,
+            'status' => 'pending',
+            'created_by' => $user->id,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Deliverable added.',
+            'data' => ['deliverable' => $deliverable],
+        ], 201);
+    }
+
+    public function updateDeliverable(Request $request, Project $project, ProjectDeliverable $deliverable)
+    {
+        $user = $request->user();
+        if (! $project->canBeAccessedBy($user) || (int) $deliverable->project_id !== (int) $project->id) {
+            abort(403, 'Access denied.');
+        }
+
+        $validated = $request->validate([
+            'title' => 'sometimes|required|string|max:180',
+            'description' => 'nullable|string|max:1000',
+            'proof_url' => 'nullable|url|max:500',
+            'due_date' => 'nullable|date',
+            'status' => 'sometimes|required|in:pending,in_review,approved,changes_requested',
+        ]);
+
+        if (isset($validated['status'])) {
+            if ($validated['status'] === 'approved') {
+                $validated['approved_at'] = now();
+                $validated['approved_by'] = $user->id;
+            } else {
+                $validated['approved_at'] = null;
+                $validated['approved_by'] = null;
+            }
+        }
+
+        $deliverable->update($validated);
+
+        return response()->json(['success' => true, 'message' => 'Deliverable updated.']);
+    }
+
+    public function destroyDeliverable(Request $request, Project $project, ProjectDeliverable $deliverable)
+    {
+        $user = $request->user();
+        if (! $project->canBeManagedBy($user) || (int) $deliverable->project_id !== (int) $project->id) {
+            abort(403, 'Access denied.');
+        }
+
+        $deliverable->delete();
+
+        return response()->json(['success' => true, 'message' => 'Deliverable deleted.']);
+    }
+
+    /**
+     * Team member assignment on a project.
+     */
+    public function addMember(Request $request, Project $project)
+    {
+        $user = $request->user();
+        if (! $project->canBeManagedBy($user)) {
+            abort(403, 'Access denied.');
+        }
+
+        $validated = $request->validate([
+            'user_id' => 'required|integer|exists:users,id',
+            'role' => 'nullable|in:lead,member',
+        ]);
+
+        $project->members()->syncWithoutDetaching([
+            (int) $validated['user_id'] => ['role' => $validated['role'] ?? 'member'],
+        ]);
+
+        return response()->json(['success' => true, 'message' => 'Team member added.']);
+    }
+
+    public function updateMember(Request $request, Project $project, User $member)
+    {
+        $user = $request->user();
+        if (! $project->canBeManagedBy($user)) {
+            abort(403, 'Access denied.');
+        }
+
+        $validated = $request->validate([
+            'role' => 'required|in:lead,member',
+        ]);
+
+        $project->members()->syncWithoutDetaching([
+            $member->id => ['role' => $validated['role']],
+        ]);
+
+        return response()->json(['success' => true, 'message' => 'Member role updated.']);
+    }
+
+    public function removeMember(Request $request, Project $project, User $member)
+    {
+        $user = $request->user();
+        if (! $project->canBeManagedBy($user)) {
+            abort(403, 'Access denied.');
+        }
+
+        $project->members()->detach($member->id);
+
+        return response()->json(['success' => true, 'message' => 'Team member removed.']);
     }
 
     /**
@@ -544,5 +1165,59 @@ class ProjectController extends Controller
         }
 
         return redirect()->route('tasks.index')->with('success', "Project \"{$title}\" deleted successfully.");
+    }
+
+    private function canViewFinance(User $user): bool
+    {
+        return $user->isAdmin() || $user->can('invoices.view');
+    }
+
+    private function canBookPayment(User $user): bool
+    {
+        return $user->isAdmin() || $user->can('invoices.create') || $user->can('invoices.edit');
+    }
+
+    /**
+     * Combine explicit project_members (with lead/member role) and task assignees.
+     *
+     * @param  \Illuminate\Support\Collection<int, Task>  $tasks
+     * @return list<array<string, mixed>>
+     */
+    private function resolveProjectTeam(Project $project, $tasks): array
+    {
+        $byId = [];
+
+        foreach ($project->members as $member) {
+            $byId[$member->id] = [
+                'id' => $member->id,
+                'name' => $member->name,
+                'avatar_url' => $member->avatar_url,
+                'department' => $member->department,
+                'designation' => $member->designation,
+                'role' => $member->pivot?->role ?: 'member',
+                'explicit' => true,
+            ];
+        }
+
+        foreach ($tasks as $task) {
+            $assignee = $task->assignee;
+            if (! $assignee || isset($byId[$assignee->id])) {
+                continue;
+            }
+            $byId[$assignee->id] = [
+                'id' => $assignee->id,
+                'name' => $assignee->name,
+                'avatar_url' => $assignee->avatar_url,
+                'department' => $assignee->department,
+                'designation' => $assignee->designation,
+                'role' => 'member',
+                'explicit' => false,
+            ];
+        }
+
+        return collect($byId)
+            ->sortBy(fn ($m) => ($m['role'] === 'lead' ? '0_' : '1_') . strtolower((string) $m['name']))
+            ->values()
+            ->all();
     }
 }

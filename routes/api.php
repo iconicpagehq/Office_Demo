@@ -143,6 +143,19 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
     Route::get('projects/{project}', [\App\Http\Controllers\ProjectController::class, 'show'])->whereNumber('project');
     Route::match(['put', 'patch'], 'projects/{project}', [\App\Http\Controllers\ProjectController::class, 'update'])->whereNumber('project');
     Route::delete('projects/{project}', [\App\Http\Controllers\ProjectController::class, 'destroy'])->whereNumber('project');
+    Route::post('projects/{project}/deliver', [\App\Http\Controllers\ProjectController::class, 'toggleDelivered'])->whereNumber('project');
+    Route::post('projects/{project}/archive', [\App\Http\Controllers\ProjectController::class, 'toggleArchive'])->whereNumber('project');
+    Route::post('projects/{project}/payments', [\App\Http\Controllers\ProjectController::class, 'storePayment'])->whereNumber('project');
+    Route::delete('projects/{project}/payments/{payment}', [\App\Http\Controllers\ProjectController::class, 'destroyPayment'])->whereNumber('project')->whereNumber('payment');
+    Route::post('projects/{project}/milestones', [\App\Http\Controllers\ProjectController::class, 'storeMilestone'])->whereNumber('project');
+    Route::match(['put', 'patch'], 'projects/{project}/milestones/{milestone}', [\App\Http\Controllers\ProjectController::class, 'updateMilestone'])->whereNumber('project')->whereNumber('milestone');
+    Route::delete('projects/{project}/milestones/{milestone}', [\App\Http\Controllers\ProjectController::class, 'destroyMilestone'])->whereNumber('project')->whereNumber('milestone');
+    Route::post('projects/{project}/deliverables', [\App\Http\Controllers\ProjectController::class, 'storeDeliverable'])->whereNumber('project');
+    Route::match(['put', 'patch'], 'projects/{project}/deliverables/{deliverable}', [\App\Http\Controllers\ProjectController::class, 'updateDeliverable'])->whereNumber('project')->whereNumber('deliverable');
+    Route::delete('projects/{project}/deliverables/{deliverable}', [\App\Http\Controllers\ProjectController::class, 'destroyDeliverable'])->whereNumber('project')->whereNumber('deliverable');
+    Route::post('projects/{project}/members', [\App\Http\Controllers\ProjectController::class, 'addMember'])->whereNumber('project');
+    Route::match(['put', 'patch'], 'projects/{project}/members/{member}', [\App\Http\Controllers\ProjectController::class, 'updateMember'])->whereNumber('project')->whereNumber('member');
+    Route::delete('projects/{project}/members/{member}', [\App\Http\Controllers\ProjectController::class, 'removeMember'])->whereNumber('project')->whereNumber('member');
 
     // ---- Profile ------------------------------------------------------------
     Route::middleware('staff')->group(function () {

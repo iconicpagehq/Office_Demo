@@ -19,6 +19,7 @@ class Invoice extends Model
         protected $fillable = [
         'invoice_number',
         'customer_id',
+        'project_id',
         'brand',
         // 'department_id', // Removed
         'invoice_date',
@@ -59,6 +60,11 @@ class Invoice extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
     }
 
 

@@ -23,12 +23,18 @@ class Project extends Model
         'department',
         'status',
         'color',
+        'start_date',
         'due_date',
+        'deal_value',
+        'delivered_at',
         'created_by',
     ];
 
     protected $casts = [
+        'start_date' => 'date',
         'due_date' => 'date',
+        'deal_value' => 'decimal:2',
+        'delivered_at' => 'datetime',
         'client_visible' => 'boolean',
         'client_updated_at' => 'datetime',
     ];
@@ -60,6 +66,127 @@ class Project extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(ProjectPayment::class)->orderByDesc('payment_date')->orderByDesc('id');
+    }
+
+    public function milestones(): HasMany
+    {
+        return $this->hasMany(ProjectMilestone::class)->orderBy('sort_order')->orderBy('due_date')->orderBy('id');
+    }
+
+    public function deliverables(): HasMany
+    {
+        return $this->hasMany(ProjectDeliverable::class)->orderByDesc('id');
+    }
+
+    public function members()
+    {
+        return $this->belongsToMany(User::class, 'project_members')
+            ->withPivot('role')
+            ->withTimestamps();
+    }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class)->orderByDesc('invoice_date')->orderByDesc('id');
+    }
+
+    public function paymentBooked(): float
+    {
+        if ($this->relationLoaded('payments')) {
+            return round((float) $this->payments->sum('amount'), 2);
+        }
+
+        return round((float) $this->payments()->sum('amount'), 2);
+    }
+
+    public function paymentPending(): float
+    {
+        $deal = round((float) ($this->deal_value ?? 0), 2);
+        return round(max(0, $deal - $this->paymentBooked()), 2);
+    }
+
+    public function paymentPercent(): int
+    {
+        $deal = (float) ($this->deal_value ?? 0);
+        if ($deal <= 0) {
+            return $this->paymentBooked() > 0 ? 100 : 0;
+        }
+
+        return (int) min(100, round(($this->paymentBooked() / $deal) * 100));
+    }
+
+    public function isFullyPaid(): bool
+    {
+        $deal = (float) ($this->deal_value ?? 0);
+        if ($deal <= 0) {
+            return true;
+        }
+
+        return $this->paymentPending() <= 0.009;
+    }
+
+    /**
+     * Delivery + payment lifecycle:
+     * A project is "completed" only when work is delivered AND full payment is in.
+     */
+    public function lifecycleState(): string
+    {
+        if ($this->status === 'archived') {
+            return 'archived';
+        }
+
+        if ($this->status === 'completed') {
+            return $this->isFullyPaid() ? 'completed' : 'delivered_due';
+        }
+
+        if ($this->delivered_at !== null) {
+            return $this->isFullyPaid() ? 'completed' : 'delivered_due';
+        }
+
+        if ($this->status === 'on_hold') {
+            return 'on_hold';
+        }
+
+        return 'in_progress';
+    }
+
+    public function lifecycleLabel(): string
+    {
+        return match ($this->lifecycleState()) {
+            'completed' => 'Completed',
+            'delivered_due' => 'Delivered · Payment due',
+            'on_hold' => 'On hold',
+            'archived' => 'Archived',
+            default => 'In progress',
+        };
+    }
+
+    /**
+     * Keep projects.status synchronized with delivered_at + payment balance.
+     */
+    public function syncCompletionState(): void
+    {
+        if ($this->status === 'archived') {
+            return;
+        }
+
+        if ($this->delivered_at !== null) {
+            $nextStatus = $this->isFullyPaid() ? 'completed' : 'active';
+            if ($this->status !== $nextStatus) {
+                $this->forceFill(['status' => $nextStatus])->save();
+            }
+        } elseif ($this->status === 'completed') {
+            // Legacy completed records without delivered_at stay completed unless reopened
+            if ($this->isFullyPaid()) {
+                return;
+            }
+            $this->forceFill(['delivered_at' => now(), 'status' => 'active'])->save();
+        }
     }
 
     /**
