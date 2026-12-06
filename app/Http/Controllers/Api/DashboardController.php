@@ -8,9 +8,13 @@ use App\Models\Invoice;
 use App\Models\Lead;
 use App\Models\LeadActivity;
 use App\Models\LeadFollowup;
+use App\Models\Project;
+use App\Models\Task;
+use App\Models\User;
 use App\Rbac\DataScope;
 use App\Rbac\Rbac;
 use App\Support\Navigation;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -256,11 +260,16 @@ class DashboardController extends BaseApiController
             ];
         }
 
+        $adminCommandCenter = $user->isAdmin()
+            ? $this->buildAdminCommandCenter($todayDate)
+            : null;
+
         return $this->sendResponse([
             'user' => [
                 'name' => $user->name,
                 'first_name' => strtok($user->name ?? '', ' ') ?: $user->name,
                 'is_admin' => $user->isAdmin(),
+                'role_label' => $user->isAdmin() ? 'Admin' : ($user->roles->first()?->name ?? 'Team Member'),
             ],
             'capabilities' => [
                 'invoices' => $canInvoices,
@@ -334,6 +343,7 @@ class DashboardController extends BaseApiController
                 ])->values()
                 : [],
             'hrStats' => $hrStats,
+            'admin_command_center' => $adminCommandCenter,
             'links' => [
                 'leads' => $canLeads ? route('leads.index') : null,
                 'customers' => $canCustomers ? route('customers.index') : null,
@@ -346,6 +356,281 @@ class DashboardController extends BaseApiController
                 'kyc' => $canMyKyc ? '/my-kyc' : null,
             ],
         ], 'Dashboard loaded.');
+    }
+
+    private function buildAdminCommandCenter(string $todayDate): array
+    {
+        $now = Carbon::now();
+        $monthStart = $now->copy()->startOfMonth();
+        $monthEnd = $now->copy()->endOfMonth();
+
+        // 1. MRR from active clients
+        $mrr = round((float) Customer::where('status', 'active')->sum('monthly_mrr'), 2);
+        $activeClientsCount = Customer::where('status', 'active')->count();
+        $mrrClientsCount = Customer::where('status', 'active')->where('monthly_mrr', '>', 0)->count();
+
+        // 2. Last 6 months rolling buckets (safe startOfMonth stepping)
+        $trendBuckets = [];
+        for ($i = 5; $i >= 0; $i--) {
+            $dt = $now->copy()->startOfMonth()->subMonthsNoOverflow($i);
+            $key = $dt->format('Y-m');
+            $trendBuckets[$key] = [
+                'key' => $key,
+                'label' => $dt->format('M'),
+                'full_label' => $dt->format('M Y'),
+                'work_booked' => 0.0,
+                'payment_booked' => 0.0,
+            ];
+        }
+
+        // 3. Projects financial KPIs & 6-month work/payment trend
+        $projects = Project::query()
+            ->where('status', '!=', 'archived')
+            ->with('payments:id,project_id,amount,payment_date,created_at')
+            ->get();
+
+        $activeProjectsCount = 0;
+        $deliveredDueCount = 0;
+        $workBookedThisMonth = 0.0;
+        $paymentBookedThisMonth = 0.0;
+        $paymentsThisMonthCount = 0;
+        $pendingToCollect = 0.0;
+
+        foreach ($projects as $project) {
+            $state = $project->lifecycleState();
+            if (in_array($state, ['in_progress', 'on_hold', 'delivered_due'], true)) {
+                $activeProjectsCount++;
+            }
+            if ($state === 'delivered_due') {
+                $deliveredDueCount++;
+            }
+
+            $deal = round((float) ($project->deal_value ?? 0), 2);
+            $pendingToCollect += $project->paymentPending();
+
+            $workDate = $project->start_date ?? $project->created_at;
+            if ($workDate) {
+                if ($workDate->betweenIncluded($monthStart, $monthEnd)) {
+                    $workBookedThisMonth += $deal;
+                }
+                $workKey = $workDate->format('Y-m');
+                if (isset($trendBuckets[$workKey])) {
+                    $trendBuckets[$workKey]['work_booked'] += $deal;
+                }
+            }
+
+            foreach ($project->payments as $payment) {
+                $amount = round((float) ($payment->amount ?? 0), 2);
+                $pDate = $payment->payment_date ?? $payment->created_at;
+                if ($pDate) {
+                    if ($pDate->betweenIncluded($monthStart, $monthEnd)) {
+                        $paymentBookedThisMonth += $amount;
+                        $paymentsThisMonthCount++;
+                    }
+                    $payKey = $pDate->format('Y-m');
+                    if (isset($trendBuckets[$payKey])) {
+                        $trendBuckets[$payKey]['payment_booked'] += $amount;
+                    }
+                }
+            }
+        }
+
+        $moneyTrend = array_values(array_map(fn (array $b) => [
+            'key' => $b['key'],
+            'label' => $b['label'],
+            'full_label' => $b['full_label'],
+            'work_booked' => round($b['work_booked'], 2),
+            'payment_booked' => round($b['payment_booked'], 2),
+        ], $trendBuckets));
+
+        // 4. My Day — upcoming & overdue follow-ups, topped up with due tasks if fewer than 5
+        $myDay = [];
+        $followups = LeadFollowup::query()
+            ->has('lead')
+            ->where('status', 'pending')
+            ->with(['lead:id,name,company,source,status'])
+            ->orderBy('followup_date')
+            ->limit(6)
+            ->get();
+
+        foreach ($followups as $followup) {
+            $lead = $followup->lead;
+            $fDate = $followup->followup_date;
+            $isOverdue = $fDate !== null && $fDate->isPast();
+            $dateLabel = null;
+            if ($fDate) {
+                $dateLabel = $fDate->isToday()
+                    ? 'Today · '.$fDate->format('h:i A')
+                    : $fDate->format('d M, h:i A');
+            }
+
+            $myDay[] = [
+                'id' => 'followup-'.$followup->id,
+                'kind' => 'followup',
+                'title' => $lead->name ?? 'Lead',
+                'context' => $lead->company ?: ($lead->source ?: 'Lead'),
+                'channel' => ucfirst(str_replace('_', ' ', (string) ($followup->followup_type ?: 'Follow up'))),
+                'status_label' => ucfirst(str_replace('_', ' ', (string) ($lead->status ?? 'new'))),
+                'status_key' => $lead->status ?? 'new',
+                'badge' => $isOverdue ? 'Overdue' : 'Follow up',
+                'is_overdue' => $isOverdue,
+                'date_label' => $dateLabel,
+                'href' => '/leads/'.$followup->lead_id,
+            ];
+        }
+
+        if (count($myDay) < 5) {
+            $needed = 5 - count($myDay);
+            $dueTasks = Task::query()
+                ->whereNotIn('status', ['completed', 'cancelled'])
+                ->with(['assignee:id,name', 'project:id,title'])
+                ->orderByRaw('CASE WHEN due_date IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('due_date')
+                ->orderByDesc('id')
+                ->limit($needed)
+                ->get();
+
+            foreach ($dueTasks as $task) {
+                $isOverdue = $task->due_date !== null && $task->due_date->lt(Carbon::parse($todayDate));
+                $myDay[] = [
+                    'id' => 'task-'.$task->id,
+                    'kind' => 'task',
+                    'title' => $task->title,
+                    'context' => $task->project?->title ?: ($task->department ?: 'Task'),
+                    'channel' => $task->assignee?->name ?: 'Unassigned',
+                    'status_label' => Task::STATUSES[$task->status] ?? ucfirst(str_replace('_', ' ', (string) $task->status)),
+                    'status_key' => $task->status,
+                    'badge' => $isOverdue ? 'Overdue task' : 'Task',
+                    'is_overdue' => $isOverdue,
+                    'date_label' => $task->due_date ? $task->due_date->format('d M') : null,
+                    'href' => '/tasks/'.$task->id,
+                ];
+            }
+        }
+
+        // 5. Pipeline Snapshot
+        $leadCounts = Lead::query()
+            ->select('status', DB::raw('COUNT(*) as total'))
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $stageDefs = [
+            ['key' => 'new', 'label' => 'New', 'statuses' => ['new'], 'color' => '#002e79'],
+            ['key' => 'contacted', 'label' => 'Contacted', 'statuses' => ['contacted'], 'color' => '#2563eb'],
+            ['key' => 'follow_up', 'label' => 'Follow Up', 'statuses' => ['follow_up'], 'color' => '#d97706'],
+            ['key' => 'interested', 'label' => 'Interested', 'statuses' => ['interested'], 'color' => '#7c3aed'],
+            ['key' => 'qualified', 'label' => 'Qualified', 'statuses' => ['qualified'], 'color' => '#0891b2'],
+            ['key' => 'converted', 'label' => 'Converted', 'statuses' => ['converted', 'won'], 'color' => '#0b8a62'],
+            ['key' => 'lost', 'label' => 'Lost', 'statuses' => ['lost'], 'color' => '#9ca3af'],
+        ];
+
+        $stages = [];
+        $pipelineTotal = 0;
+        $convertedTotal = 0;
+        $lostTotal = 0;
+
+        foreach ($stageDefs as $def) {
+            $count = 0;
+            foreach ($def['statuses'] as $st) {
+                $count += (int) ($leadCounts[$st] ?? 0);
+            }
+            $pipelineTotal += $count;
+            if ($def['key'] === 'converted') {
+                $convertedTotal = $count;
+            }
+            if ($def['key'] === 'lost') {
+                $lostTotal = $count;
+            }
+            $stages[] = [
+                'key' => $def['key'],
+                'label' => $def['label'],
+                'count' => $count,
+                'color' => $def['color'],
+            ];
+        }
+
+        $pipelineSnapshot = [
+            'total_leads' => $pipelineTotal,
+            'active_leads' => max(0, $pipelineTotal - $convertedTotal - $lostTotal),
+            'converted_leads' => $convertedTotal,
+            'conversion_rate' => $pipelineTotal > 0 ? round(($convertedTotal / $pipelineTotal) * 100, 1) : 0.0,
+            'stages' => $stages,
+        ];
+
+        // 6. Team Capacity (open tasks per active non-admin employee)
+        $openTaskRows = Task::query()
+            ->whereNotNull('assigned_to')
+            ->whereNotIn('status', ['completed', 'cancelled'])
+            ->select(
+                'assigned_to',
+                DB::raw('COUNT(*) as open_tasks'),
+                DB::raw("SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) as in_progress_tasks"),
+                DB::raw('SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END) as overdue_tasks')
+            )
+            ->addBinding($todayDate, 'select')
+            ->groupBy('assigned_to')
+            ->get()
+            ->keyBy('assigned_to');
+
+        $employees = User::active()
+            ->whereDoesntHave('roles', fn ($q) => $q->where('name', Rbac::ADMIN_ROLE))
+            ->select('id', 'name', 'department', 'designation')
+            ->get();
+
+        $totalOpenTasks = 0;
+        $totalOverdueTasks = 0;
+
+        $capacityList = $employees->map(function (User $emp) use ($openTaskRows, &$totalOpenTasks, &$totalOverdueTasks) {
+            $row = $openTaskRows->get($emp->id);
+            $open = (int) ($row->open_tasks ?? 0);
+            $overdue = (int) ($row->overdue_tasks ?? 0);
+            $inProgress = (int) ($row->in_progress_tasks ?? 0);
+            $totalOpenTasks += $open;
+            $totalOverdueTasks += $overdue;
+
+            return [
+                'id' => $emp->id,
+                'name' => $emp->name,
+                'department' => $emp->department ?: ($emp->designation ?: 'Team'),
+                'open_tasks' => $open,
+                'in_progress_tasks' => $inProgress,
+                'overdue_tasks' => $overdue,
+            ];
+        })
+            ->sort(function (array $a, array $b) {
+                if ($a['open_tasks'] !== $b['open_tasks']) {
+                    return $b['open_tasks'] <=> $a['open_tasks'];
+                }
+                if ($a['overdue_tasks'] !== $b['overdue_tasks']) {
+                    return $b['overdue_tasks'] <=> $a['overdue_tasks'];
+                }
+
+                return strcasecmp($a['name'], $b['name']);
+            })
+            ->values();
+
+        return [
+            'kpis' => [
+                'mrr' => $mrr,
+                'active_clients_count' => $activeClientsCount,
+                'mrr_clients_count' => $mrrClientsCount,
+                'work_booked_this_month' => round($workBookedThisMonth, 2),
+                'active_projects_count' => $activeProjectsCount,
+                'delivered_due_count' => $deliveredDueCount,
+                'payment_booked_this_month' => round($paymentBookedThisMonth, 2),
+                'payments_this_month_count' => $paymentsThisMonthCount,
+                'pending_to_collect' => round($pendingToCollect, 2),
+                'total_projects_count' => $projects->count(),
+            ],
+            'money_trend' => $moneyTrend,
+            'my_day' => $myDay,
+            'pipeline_snapshot' => $pipelineSnapshot,
+            'team_capacity' => [
+                'total_open_tasks' => $totalOpenTasks,
+                'total_overdue_tasks' => $totalOverdueTasks,
+                'members' => $capacityList->take(8)->values(),
+            ],
+        ];
     }
 
     private function percentChange(float|int $current, float|int $previous): ?float
