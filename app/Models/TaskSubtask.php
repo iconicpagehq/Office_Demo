@@ -13,11 +13,13 @@ class TaskSubtask extends Model
     protected $fillable = [
         'task_id',
         'title',
+        'assigned_to',
         'is_completed',
         'sort_order',
     ];
 
     protected $casts = [
+        'assigned_to' => 'integer',
         'is_completed' => 'boolean',
         'sort_order' => 'integer',
     ];
@@ -30,5 +32,10 @@ class TaskSubtask extends Model
     public function task(): BelongsTo
     {
         return $this->belongsTo(Task::class);
+    }
+
+    public function assignee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_to');
     }
 }

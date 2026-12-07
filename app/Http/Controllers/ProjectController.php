@@ -333,7 +333,7 @@ class ProjectController extends Controller
                 'creator',
                 'workLogs',
                 'attachments.user',
-                'subtasks' => fn ($q) => $q->orderBy('sort_order')->orderBy('id'),
+                'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar')->orderBy('sort_order')->orderBy('id'),
             ])
             ->withCount([
                 'subtasks',
@@ -344,7 +344,8 @@ class ProjectController extends Controller
             $teamMemberIds = $employees->pluck('id')->push($user->id)->unique()->all();
             $baseTaskQuery->where(function ($q) use ($teamMemberIds, $user) {
                 $q->whereIn('assigned_to', $teamMemberIds)
-                  ->orWhere('assigned_by', $user->id);
+                  ->orWhere('assigned_by', $user->id)
+                  ->orWhereHas('subtasks', fn ($sq) => $sq->where('assigned_to', $user->id));
                 if ($user->department) {
                     $q->orWhere('department', $user->department);
                 }
@@ -427,7 +428,14 @@ class ProjectController extends Controller
                 'id' => $subtask->id,
                 'task_id' => $subtask->task_id,
                 'title' => $subtask->title,
+                'assigned_to' => $subtask->assigned_to ? (int) $subtask->assigned_to : null,
+                'assignee' => $subtask->assignee ? [
+                    'id' => $subtask->assignee->id,
+                    'name' => $subtask->assignee->name,
+                    'avatar_url' => $subtask->assignee->avatar_url,
+                ] : null,
                 'is_completed' => (bool) $subtask->is_completed,
+                'can_toggle' => $user->can('update', $t) || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id),
                 'sort_order' => (int) $subtask->sort_order,
             ])->values(),
             'start_date' => optional($t->start_date)->toDateString(),

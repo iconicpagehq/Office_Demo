@@ -85,29 +85,39 @@ class TaskService
                 'assigned_at' => now(),
             ]);
 
-            // Create initial subtasks if supplied
-            $subtaskTitles = [];
+            // Create initial subtasks if supplied (supports plain strings or ['title' => ..., 'assigned_to' => ...])
+            $subtaskItems = [];
             if (! empty($data['subtasks']) && is_array($data['subtasks'])) {
                 foreach ($data['subtasks'] as $item) {
-                    $title = is_array($item) ? trim((string) ($item['title'] ?? '')) : trim((string) $item);
+                    if (is_array($item)) {
+                        $title = trim((string) ($item['title'] ?? ''));
+                        $subAssignee = ! empty($item['assigned_to']) ? (int) $item['assigned_to'] : null;
+                    } else {
+                        $title = trim((string) $item);
+                        $subAssignee = null;
+                    }
                     if ($title !== '') {
-                        $subtaskTitles[] = mb_substr($title, 0, 255);
+                        $subtaskItems[] = [
+                            'title' => mb_substr($title, 0, 255),
+                            'assigned_to' => $subAssignee,
+                        ];
                     }
                 }
             }
 
-            foreach ($subtaskTitles as $index => $subtaskTitle) {
+            foreach ($subtaskItems as $index => $subItem) {
                 TaskSubtask::create([
                     'task_id' => $task->id,
-                    'title' => $subtaskTitle,
+                    'title' => $subItem['title'],
+                    'assigned_to' => $subItem['assigned_to'],
                     'is_completed' => false,
                     'sort_order' => $index,
                 ]);
             }
 
             // Record activity log
-            $subtaskNote = count($subtaskTitles) > 0
-                ? ' with '.count($subtaskTitles).' sub-task'.(count($subtaskTitles) === 1 ? '' : 's')
+            $subtaskNote = count($subtaskItems) > 0
+                ? ' with '.count($subtaskItems).' sub-task'.(count($subtaskItems) === 1 ? '' : 's')
                 : '';
 
             TaskActivityLog::create([

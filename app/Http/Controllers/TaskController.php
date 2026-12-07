@@ -54,7 +54,7 @@ class TaskController extends Controller
                 'project',
                 'assignments',
                 'activityLogs',
-                'subtasks' => fn ($q) => $q->orderBy('sort_order')->orderBy('id'),
+                'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar')->orderBy('sort_order')->orderBy('id'),
             ])
             ->withCount([
                 'subtasks',
@@ -336,11 +336,39 @@ class TaskController extends Controller
             'assignment_notes' => 'nullable|string|max:1000',
             'department' => 'nullable|string|max:60',
             'subtasks' => 'nullable|array|max:50',
-            'subtasks.*' => 'nullable|string|max:255',
         ]);
 
+        // Normalize & validate subtask items (accepts either plain strings or {title, assigned_to})
+        $rawSubtasks = $request->input('subtasks', []);
+        if (is_array($rawSubtasks) && $rawSubtasks !== []) {
+            $normalizedSubtasks = [];
+            foreach ($rawSubtasks as $idx => $item) {
+                if (is_array($item)) {
+                    $title = trim((string) ($item['title'] ?? ''));
+                    $assignedTo = ! empty($item['assigned_to']) ? (int) $item['assigned_to'] : null;
+                    if ($assignedTo !== null && ! User::whereKey($assignedTo)->exists()) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "subtasks.{$idx}.assigned_to" => 'Selected sub-task assignee is invalid.',
+                        ]);
+                    }
+                    if ($title !== '') {
+                        $normalizedSubtasks[] = [
+                            'title' => mb_substr($title, 0, 255),
+                            'assigned_to' => $assignedTo,
+                        ];
+                    }
+                } elseif (is_string($item) && trim($item) !== '') {
+                    $normalizedSubtasks[] = [
+                        'title' => mb_substr(trim($item), 0, 255),
+                        'assigned_to' => null,
+                    ];
+                }
+            }
+            $validated['subtasks'] = $normalizedSubtasks;
+        }
+
         $task = $taskService->createTask($request->user(), $validated);
-        $task->load(['subtasks' => fn ($q) => $q->orderBy('sort_order')->orderBy('id')])
+        $task->load(['subtasks' => fn ($q) => $q->with('assignee:id,name,avatar')->orderBy('sort_order')->orderBy('id')])
             ->loadCount([
                 'subtasks',
                 'subtasks as subtasks_done_count' => fn ($q) => $q->where('is_completed', true),
@@ -381,7 +409,7 @@ class TaskController extends Controller
             'comments.replies.user',
             'attachments.user',
             'reviewActions.reviewer',
-            'subtasks' => fn ($q) => $q->orderBy('sort_order')->orderBy('id'),
+            'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar')->orderBy('sort_order')->orderBy('id'),
         ]);
 
         $eligibleEmployees = $taskService->eligibleDelegates(auth()->user(), $task);
@@ -951,11 +979,20 @@ class TaskController extends Controller
         ];
 
         if ($task->relationLoaded('subtasks')) {
+            $currentUser = auth()->user();
+            $canUpdateTask = $currentUser?->can('update', $task) ?? false;
             $summary['subtasks'] = $task->subtasks->map(fn (TaskSubtask $subtask) => [
                 'id' => $subtask->id,
                 'task_id' => $subtask->task_id,
                 'title' => $subtask->title,
+                'assigned_to' => $subtask->assigned_to ? (int) $subtask->assigned_to : null,
+                'assignee' => $subtask->assignee ? [
+                    'id' => $subtask->assignee->id,
+                    'name' => $subtask->assignee->name,
+                    'avatar_url' => $subtask->assignee->avatar_url,
+                ] : null,
                 'is_completed' => (bool) $subtask->is_completed,
+                'can_toggle' => $canUpdateTask || ($currentUser && $subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $currentUser->id),
                 'sort_order' => (int) $subtask->sort_order,
             ])->values()->all();
         }

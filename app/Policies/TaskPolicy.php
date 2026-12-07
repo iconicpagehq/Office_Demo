@@ -26,8 +26,12 @@ class TaskPolicy extends BasePolicy
             return true;
         }
 
-        // Active collaborators or helpers
+        // Active collaborators, sub-task assignees, or helpers
         if ($task->hasCollaborator($user->id)) {
+            return true;
+        }
+
+        if ($task->subtasks()->where('assigned_to', $user->id)->exists()) {
             return true;
         }
 
