@@ -37,6 +37,10 @@ class LeadsImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
     /** @var array<int, true> */
     protected array $seenEmails = [];
 
+    public function __construct(protected ?int $leadSheetId = null)
+    {
+    }
+
     public function onRow(Row $row): void
     {
         $raw = $row->toArray();
@@ -77,6 +81,7 @@ class LeadsImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
             'phone' => $mapped['phone'],
             'company' => $mapped['company'],
             'source' => $mapped['source'] ?: 'Meta Ads',
+            'lead_sheet_id' => $this->leadSheetId,
             'status' => $mapped['status'],
             'extra_fields' => $extraFields ?: null,
             'created_by' => Auth::id(),

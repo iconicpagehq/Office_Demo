@@ -174,11 +174,19 @@ class LeadController extends Controller
 
         $request->validate([
             'file' => 'required|mimes:xlsx,xls,csv,txt|max:5120',
+            'lead_sheet_id' => 'nullable|integer|exists:lead_sheets,id',
         ]);
 
+        $sheetId = $request->filled('lead_sheet_id') ? (int) $request->input('lead_sheet_id') : null;
+        $sheet = $sheetId ? \App\Models\LeadSheet::find($sheetId) : null;
+
         try {
-            $import = new LeadsImport();
-            Excel::import($import, $request->file('file'));
+            $uploadedFile = $request->file('file');
+            $ext = strtolower((string) $uploadedFile->getClientOriginalExtension());
+            $readerType = in_array($ext, ['csv', 'txt'], true) ? \Maatwebsite\Excel\Excel::CSV : null;
+
+            $import = new LeadsImport($sheetId);
+            Excel::import($import, $uploadedFile, null, $readerType);
 
             $summary = [
                 'success' => $import->getSuccessCount(),
@@ -187,9 +195,14 @@ class LeadController extends Controller
             ];
             $importErrors = $import->getErrors();
 
+            if ($sheet && $summary['success'] > 0) {
+                $sheet->touch();
+            }
+
             $isError = false;
             if ($summary['success'] > 0) {
-                $message = $summary['success'] . ' lead(s) imported successfully.';
+                $targetLabel = $sheet ? " into \"{$sheet->name}\"" : '';
+                $message = $summary['success'] . " lead(s) imported successfully{$targetLabel}.";
                 if ($summary['duplicates'] > 0) {
                     $message .= ' ' . $summary['duplicates'] . ' already existed and were skipped.';
                 }
@@ -210,6 +223,8 @@ class LeadController extends Controller
                     'data' => [
                         'summary' => $summary,
                         'errors' => $importErrors,
+                        'lead_sheet_id' => $sheetId,
+                        'sheet_name' => $sheet?->name,
                     ],
                 ], $isError ? 422 : 200);
             }
