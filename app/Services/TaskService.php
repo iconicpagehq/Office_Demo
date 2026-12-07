@@ -11,6 +11,7 @@ use App\Models\TaskCollaborator;
 use App\Models\TaskComment;
 use App\Models\TaskHelpRequest;
 use App\Models\TaskReviewAction;
+use App\Models\TaskSubtask;
 use App\Models\User;
 use App\Notifications\TaskAssignedNotification;
 use App\Notifications\TaskCollaboratorNotification;
@@ -84,7 +85,31 @@ class TaskService
                 'assigned_at' => now(),
             ]);
 
+            // Create initial subtasks if supplied
+            $subtaskTitles = [];
+            if (! empty($data['subtasks']) && is_array($data['subtasks'])) {
+                foreach ($data['subtasks'] as $item) {
+                    $title = is_array($item) ? trim((string) ($item['title'] ?? '')) : trim((string) $item);
+                    if ($title !== '') {
+                        $subtaskTitles[] = mb_substr($title, 0, 255);
+                    }
+                }
+            }
+
+            foreach ($subtaskTitles as $index => $subtaskTitle) {
+                TaskSubtask::create([
+                    'task_id' => $task->id,
+                    'title' => $subtaskTitle,
+                    'is_completed' => false,
+                    'sort_order' => $index,
+                ]);
+            }
+
             // Record activity log
+            $subtaskNote = count($subtaskTitles) > 0
+                ? ' with '.count($subtaskTitles).' sub-task'.(count($subtaskTitles) === 1 ? '' : 's')
+                : '';
+
             TaskActivityLog::create([
                 'task_id' => $task->id,
                 'user_id' => $creator->id,
@@ -92,7 +117,7 @@ class TaskService
                 'field_name' => null,
                 'old_value' => null,
                 'new_value' => $task->status,
-                'comment' => "Task created by {$creator->name}",
+                'comment' => "Task created by {$creator->name}{$subtaskNote}",
             ]);
 
             // Notify assignee if delegated to someone else

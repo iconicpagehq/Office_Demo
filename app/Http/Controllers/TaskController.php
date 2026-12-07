@@ -335,9 +335,16 @@ class TaskController extends Controller
             'assigned_to' => 'nullable|exists:users,id',
             'assignment_notes' => 'nullable|string|max:1000',
             'department' => 'nullable|string|max:60',
+            'subtasks' => 'nullable|array|max:50',
+            'subtasks.*' => 'nullable|string|max:255',
         ]);
 
         $task = $taskService->createTask($request->user(), $validated);
+        $task->load(['subtasks' => fn ($q) => $q->orderBy('sort_order')->orderBy('id')])
+            ->loadCount([
+                'subtasks',
+                'subtasks as subtasks_done_count' => fn ($q) => $q->where('is_completed', true),
+            ]);
 
         $redirect = $request->filled('redirect_to') && $request->redirect_to === 'show'
             ? route('tasks.show', $task)
