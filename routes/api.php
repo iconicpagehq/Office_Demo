@@ -45,6 +45,17 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
     });
 
     // ---- Leads --------------------------------------------------------------
+    Route::get('lead-sheets', [\App\Http\Controllers\Api\LeadSheetController::class, 'index'])
+        ->middleware('permission:leads.view');
+    Route::post('lead-sheets', [\App\Http\Controllers\Api\LeadSheetController::class, 'store'])
+        ->middleware('permission:leads.create');
+    Route::put('lead-sheets/{leadSheet}', [\App\Http\Controllers\Api\LeadSheetController::class, 'update'])
+        ->middleware('permission:leads.create');
+    Route::delete('lead-sheets/{leadSheet}', [\App\Http\Controllers\Api\LeadSheetController::class, 'destroy'])
+        ->middleware('permission:leads.delete');
+    Route::get('leads/team-dashboard', [\App\Http\Controllers\Api\LeadSheetController::class, 'teamDashboard'])
+        ->middleware('permission:leads.view');
+
     Route::get('leads/trash/list', [\App\Http\Controllers\Api\LeadController::class, 'trash'])
         ->middleware('permission:leads.view');
     Route::post('leads/{id}/restore', [\App\Http\Controllers\Api\LeadController::class, 'restore'])

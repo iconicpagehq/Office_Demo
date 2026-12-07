@@ -21,6 +21,15 @@ class LeadResource extends JsonResource
             'phone' => $this->phone,
             'company' => $this->company,
             'source' => $this->source,
+            'lead_sheet_id' => $this->lead_sheet_id ? (int) $this->lead_sheet_id : null,
+            'sheet' => $this->whenLoaded('sheet', function () {
+                return $this->sheet ? [
+                    'id' => $this->sheet->id,
+                    'name' => $this->sheet->name,
+                    'category' => $this->sheet->category,
+                    'color' => $this->sheet->color,
+                ] : null;
+            }),
             'status' => $this->status,
             'department_id' => $this->department_id,
             'department' => $this->whenLoaded('department', function () {

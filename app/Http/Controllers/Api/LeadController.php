@@ -65,12 +65,21 @@ class LeadController extends BaseApiController
         }
 
         $query = $resolver->query($audience, $user)
-            ->with(['creator', 'assignedUser'])
+            ->with(['creator', 'assignedUser', 'sheet'])
             ->withCount([
                 'notes',
                 'pendingFollowups as pending_followups_count',
                 'followups as overdue_followups_count' => fn ($q) => $q->where('status', 'pending')->where('followup_date', '<', now()),
             ]);
+
+        if ($request->filled('sheet_id')) {
+            $sheetId = (string) $request->query('sheet_id');
+            if ($sheetId === 'unassigned') {
+                $query->whereNull('leads.lead_sheet_id');
+            } elseif (ctype_digit($sheetId)) {
+                $query->where('leads.lead_sheet_id', (int) $sheetId);
+            }
+        }
 
         if ($unusableSegment) {
             $query->whereRaw('1 = 0');

@@ -28,6 +28,7 @@ class Lead extends Model
         'phone',
         'company',
         'source',
+        'lead_sheet_id',
         'status',
         'assigned_to',
         'extra_fields',
@@ -49,6 +50,11 @@ class Lead extends Model
         static::created(function (self $lead): void {
             DB::afterCommit(fn () => event(new LeadCreated($lead, auth()->id())));
         });
+    }
+
+    public function sheet(): BelongsTo
+    {
+        return $this->belongsTo(LeadSheet::class, 'lead_sheet_id');
     }
 
     /**
