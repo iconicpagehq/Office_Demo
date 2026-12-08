@@ -113,19 +113,15 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
     Route::post('leads/{lead}/followups/{followup}/cancel', [\App\Http\Controllers\LeadFollowupController::class, 'cancel'])
         ->middleware('permission:followups.edit');
 
-    Route::get('assignable-users', function (Request $request) {
+    Route::get('assignable-users', function (Request $request, \App\Services\LeadHierarchyService $hierarchy) {
         $user = $request->user();
-        $users = collect();
 
-        if ($user->isAdmin() || $user->isManager()) {
-            $users = \App\Models\User::query()
-                ->whereIn('id', \App\Rbac\DataScope::teamIds($user))
-                ->where('is_active', true)
-                ->orderBy('name')
-                ->get(['id', 'name', 'email', 'designation']);
-        }
-
-        return response()->json(['success' => true, 'data' => $users]);
+        return response()->json([
+            'success' => true,
+            'data' => $hierarchy->distributableUsers($user)->values(),
+            'filter_users' => $hierarchy->filterableUsers($user)->values(),
+            'meta' => $hierarchy->hierarchyMeta($user),
+        ]);
     })->middleware('permission:leads.view');
 
     // ---- Tasks --------------------------------------------------------------

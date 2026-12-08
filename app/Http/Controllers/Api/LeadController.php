@@ -99,14 +99,40 @@ class LeadController extends BaseApiController
     public function store(StoreLeadRequest $request)
     {
         $this->authorize('create', Lead::class);
+        $user = $request->user();
         $data = $request->validated();
+        $hierarchy = app(\App\Services\LeadHierarchyService::class);
+
+        if (! $user->isAdmin() && ! $user->isManager()) {
+            // Employee-added leads auto-assign to the employee (visible to Employee, their Manager, and Admin)
+            $data['assigned_to'] = $user->id;
+        } elseif (! empty($data['assigned_to'])) {
+            $target = \App\Models\User::find($data['assigned_to']);
+            if (! $target || ! $hierarchy->canAssignTarget($user, $target, allowManagerSelf: true)) {
+                return $this->sendError($hierarchy->hierarchyRejectionMessage($user), [
+                    'assigned_to' => [$hierarchy->hierarchyRejectionMessage($user)],
+                ], 422);
+            }
+        } elseif (! $user->isAdmin()) {
+            // Manager-added lead with no assignee defaults to Manager's queue (ready to distribute to Employees)
+            $data['assigned_to'] = $user->id;
+        }
 
         $lead = Lead::create([
             ...$data,
-            'created_by' => Auth::id(),
+            'created_by' => $user->id,
         ]);
 
         $this->logActivity($lead, 'created', 'Lead created');
+
+        if ($lead->assigned_to) {
+            $assignee = \App\Models\User::find($lead->assigned_to);
+            if ($assignee) {
+                $this->logActivity($lead, 'assigned', "Assigned to {$assignee->name}");
+            }
+        }
+
+        $lead->load(['creator', 'assignedUser', 'sheet']);
 
         return $this->sendResponse(new LeadResource($lead), 'Lead created successfully.', 201);
     }
@@ -136,7 +162,22 @@ class LeadController extends BaseApiController
     public function update(UpdateLeadRequest $request, Lead $lead)
     {
         $this->authorize('update', $lead);
+        $user = $request->user();
         $data = $request->validated();
+        $hierarchy = app(\App\Services\LeadHierarchyService::class);
+
+        if (array_key_exists('assigned_to', $data) && (int) ($data['assigned_to'] ?? 0) !== (int) ($lead->assigned_to ?? 0)) {
+            if (! $user->isAdmin() && ! $user->isManager()) {
+                unset($data['assigned_to']);
+            } elseif (! empty($data['assigned_to'])) {
+                $target = \App\Models\User::find($data['assigned_to']);
+                if (! $target || ! $hierarchy->canAssignTarget($user, $target, allowManagerSelf: true)) {
+                    return $this->sendError($hierarchy->hierarchyRejectionMessage($user), [
+                        'assigned_to' => [$hierarchy->hierarchyRejectionMessage($user)],
+                    ], 422);
+                }
+            }
+        }
 
         $changes = [];
 

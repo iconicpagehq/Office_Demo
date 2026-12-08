@@ -108,7 +108,7 @@ class LeadSheetController extends BaseApiController
             ],
             'sheets' => $cards,
             'abilities' => [
-                'manage_sheets' => $user->isAdmin() || $user->isManager() || $user->can('leads.create'),
+                'manage_sheets' => $user->isAdmin() || $user->isManager(),
                 'team_dashboard' => $user->isAdmin() || $user->isManager(),
             ],
         ], 'Lead sheets retrieved successfully.');
@@ -121,6 +121,7 @@ class LeadSheetController extends BaseApiController
     {
         $this->authorize('create', Lead::class);
         $user = $request->user();
+        abort_unless($user->isAdmin() || $user->isManager(), 403, 'Only Managers and Admins can create lead sheets.');
 
         $validated = $request->validate([
             'name' => 'required|string|max:140',
@@ -159,6 +160,7 @@ class LeadSheetController extends BaseApiController
     {
         $this->authorize('create', Lead::class);
         $user = $request->user();
+        abort_unless($user->isAdmin() || $user->isManager(), 403, 'Only Managers and Admins can edit lead sheets.');
 
         $validated = $request->validate([
             'name' => 'required|string|max:140',
@@ -273,7 +275,11 @@ class LeadSheetController extends BaseApiController
 
         // Determine Sales team roster
         if ($user->isAdmin()) {
-            $leadOwnerIds = $leads->pluck('assigned_to')->filter()->unique()->all();
+            $leadOwnerIds = $leads
+                ->flatMap(fn (Lead $l) => array_filter([$l->assigned_to, $l->created_by]))
+                ->unique()
+                ->values()
+                ->all();
             $teamUsers = User::active()
                 ->where(function ($q) use ($leadOwnerIds) {
                     $q->whereRaw('LOWER(department) = ?', ['sales']);

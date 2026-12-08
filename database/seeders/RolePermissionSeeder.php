@@ -212,6 +212,7 @@ class RolePermissionSeeder extends Seeder
                 'sales_tracking.view',
                 'customers.view',
                 'leads.view',
+                'leads.create',
                 'leads.edit',
                 'leads.notes.create',
                 'followups.view',

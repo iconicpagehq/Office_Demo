@@ -77,16 +77,8 @@ class LeadController extends Controller
 
         $leads = $query->paginate(15)->withQueryString();
 
-        // Assignable sales team members for manager or admin
-        $assignableUsers = collect();
-        if ($user->isAdmin() || $user->isManager()) {
-            $teamIds = \App\Rbac\DataScope::teamIds($user);
-            $assignableUsers = \App\Models\User::query()
-                ->whereIn('id', $teamIds)
-                ->where('is_active', true)
-                ->orderBy('name')
-                ->get(['id', 'name', 'email', 'avatar', 'department']);
-        }
+        // Assignable hierarchy targets (Admin => Managers; Manager => Employees)
+        $assignableUsers = app(\App\Services\LeadHierarchyService::class)->distributableUsers($user);
 
         return view('leads.index', compact('leads', 'assignableUsers', 'segments'));
     }
@@ -109,15 +101,7 @@ class LeadController extends Controller
         $this->authorize('create', Lead::class);
         $user = Auth::user();
 
-        $assignableUsers = collect();
-        if ($user->isAdmin() || $user->isManager()) {
-            $teamIds = \App\Rbac\DataScope::teamIds($user);
-            $assignableUsers = \App\Models\User::query()
-                ->whereIn('id', $teamIds)
-                ->where('is_active', true)
-                ->orderBy('name')
-                ->get(['id', 'name', 'email']);
-        }
+        $assignableUsers = app(\App\Services\LeadHierarchyService::class)->distributableUsers($user);
 
         return view('leads.create', compact('assignableUsers'));
     }
@@ -141,9 +125,18 @@ class LeadController extends Controller
 
         $data = $request->validated();
         $user = Auth::user();
+        $hierarchy = app(\App\Services\LeadHierarchyService::class);
 
-        // If manager didn't specify assigned_to, default to self or leave null
-        if (! isset($data['assigned_to']) && ! $user->isAdmin()) {
+        if (! $user->isAdmin() && ! $user->isManager()) {
+            // Employee-created leads auto-assign to the employee (visible to Employee, their Manager, and Admin)
+            $data['assigned_to'] = $user->id;
+        } elseif (! empty($data['assigned_to'])) {
+            $target = \App\Models\User::find($data['assigned_to']);
+            if (! $target || ! $hierarchy->canAssignTarget($user, $target, allowManagerSelf: true)) {
+                return back()->withErrors(['assigned_to' => $hierarchy->hierarchyRejectionMessage($user)])->withInput();
+            }
+        } elseif (! $user->isAdmin()) {
+            // Manager didn't specify assigned_to -> lands in manager's own queue ready to distribute
             $data['assigned_to'] = $user->id;
         }
 
@@ -297,15 +290,7 @@ class LeadController extends Controller
             ? \App\Models\MarketingTemplate::query()->active()->orderBy('name')->get(['id', 'name'])
             : collect();
 
-        $assignableUsers = collect();
-        if ($user->isAdmin() || $user->isManager()) {
-            $teamIds = \App\Rbac\DataScope::teamIds($user);
-            $assignableUsers = \App\Models\User::query()
-                ->whereIn('id', $teamIds)
-                ->where('is_active', true)
-                ->orderBy('name')
-                ->get(['id', 'name', 'email']);
-        }
+        $assignableUsers = app(\App\Services\LeadHierarchyService::class)->distributableUsers($user);
 
         return view('leads.show', compact('lead', 'assignableUsers', 'emailTemplates'));
     }
@@ -342,6 +327,8 @@ class LeadController extends Controller
     public function reassign(Request $request, Lead $lead)
     {
         $this->authorize('reassign', $lead);
+        $actor = $request->user();
+        $hierarchy = app(\App\Services\LeadHierarchyService::class);
 
         $request->validate([
             'assigned_to' => 'required|exists:users,id',
@@ -349,11 +336,21 @@ class LeadController extends Controller
         ]);
 
         $newAssignee = \App\Models\User::findOrFail($request->assigned_to);
+        if (! $hierarchy->canAssignTarget($actor, $newAssignee, allowManagerSelf: true)) {
+            $err = $hierarchy->hierarchyRejectionMessage($actor);
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => false, 'message' => $err], 422);
+            }
+
+            return back()->with('error', $err);
+        }
+
         $oldAssignee = $lead->assignedUser;
 
         $lead->update(['assigned_to' => $newAssignee->id]);
 
-        $desc = "Lead assigned to {$newAssignee->name}" . ($oldAssignee ? " (previously: {$oldAssignee->name})" : "");
+        $tierLabel = $actor->isAdmin() ? 'Manager' : 'Employee';
+        $desc = "Lead assigned to {$tierLabel} {$newAssignee->name}" . ($oldAssignee ? " (previously: {$oldAssignee->name})" : "");
         if ($request->notes) {
             $desc .= " - {$request->notes}";
         }
@@ -377,6 +374,8 @@ class LeadController extends Controller
     public function bulkReassign(Request $request)
     {
         $this->authorize('reassign', Lead::class);
+        $actor = $request->user();
+        $hierarchy = app(\App\Services\LeadHierarchyService::class);
 
         $request->validate([
             'lead_ids' => 'required|array|min:1',
@@ -385,12 +384,25 @@ class LeadController extends Controller
         ]);
 
         $newAssignee = \App\Models\User::findOrFail($request->assigned_to);
-        $leads = Lead::whereIn('id', $request->lead_ids)->get();
+        if (! $hierarchy->canAssignTarget($actor, $newAssignee, allowManagerSelf: true)) {
+            $err = $hierarchy->hierarchyRejectionMessage($actor);
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => false, 'message' => $err], 422);
+            }
 
+            return redirect()->route('leads.index')->with('error', $err);
+        }
+
+        $leads = Lead::query()
+            ->applyDataScope($actor, 'leads')
+            ->whereIn('id', $request->lead_ids)
+            ->get();
+
+        $tierLabel = $actor->isAdmin() ? 'Manager' : 'Employee';
         foreach ($leads as $lead) {
             $oldAssignee = $lead->assignedUser;
             $lead->update(['assigned_to' => $newAssignee->id]);
-            $this->logActivity($lead, 'assigned', "Bulk reassigned to {$newAssignee->name}", $oldAssignee?->id, (string) $newAssignee->id);
+            $this->logActivity($lead, 'assigned', "Bulk reassigned to {$tierLabel} {$newAssignee->name}", $oldAssignee?->id, (string) $newAssignee->id);
         }
 
         if ($request->ajax() || $request->wantsJson()) {
@@ -411,6 +423,8 @@ class LeadController extends Controller
     public function bulkDistribute(Request $request)
     {
         $this->authorize('reassign', Lead::class);
+        $actor = $request->user();
+        $hierarchy = app(\App\Services\LeadHierarchyService::class);
 
         $request->validate([
             'lead_ids' => 'required|array|min:1',
@@ -419,24 +433,43 @@ class LeadController extends Controller
             'user_ids.*' => 'required|exists:users,id',
         ]);
 
-        $users = \App\Models\User::whereIn('id', $request->user_ids)
+        $allowedIds = $hierarchy->distributableUsers($actor)->pluck('id')->all();
+        $requestedIds = array_map('intval', $request->user_ids);
+        $invalidIds = array_diff($requestedIds, $allowedIds);
+
+        if (! empty($invalidIds)) {
+            $err = $hierarchy->hierarchyRejectionMessage($actor);
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json(['success' => false, 'message' => $err], 422);
+            }
+
+            return redirect()->route('leads.index')->with('error', $err);
+        }
+
+        $users = \App\Models\User::whereIn('id', $requestedIds)
             ->where('is_active', true)
+            ->orderBy('name')
             ->get()
             ->values();
 
         if ($users->isEmpty()) {
+            $tierPlural = $actor->isAdmin() ? 'Managers' : 'Employees';
             if ($request->ajax() || $request->wantsJson()) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Please select at least one active team member to distribute leads.',
+                    'message' => "Please select at least one active {$tierPlural} to distribute leads.",
                 ], 422);
             }
 
-            return redirect()->route('leads.index')->with('error', 'Please select at least one active team member to distribute leads.');
+            return redirect()->route('leads.index')->with('error', "Please select at least one active {$tierPlural} to distribute leads.");
         }
 
-        $leads = Lead::whereIn('id', $request->lead_ids)->get();
+        $leads = Lead::query()
+            ->applyDataScope($actor, 'leads')
+            ->whereIn('id', $request->lead_ids)
+            ->get();
         $userCount = $users->count();
+        $tierLabel = $actor->isAdmin() ? 'Manager' : 'Employee';
 
         foreach ($leads as $index => $lead) {
             $assignee = $users[$index % $userCount];
@@ -445,14 +478,15 @@ class LeadController extends Controller
             $this->logActivity(
                 $lead,
                 'assigned',
-                "Auto-distributed (Round-Robin) to {$assignee->name}",
+                "Auto-distributed (Round-Robin) to {$tierLabel} {$assignee->name}",
                 $oldAssignee?->id,
                 (string) $assignee->id
             );
         }
 
         $names = $users->pluck('name')->join(', ', ' and ');
-        $message = "Successfully distributed {$leads->count()} lead(s) evenly among {$userCount} team member(s) ({$names}).";
+        $tierPlural = $actor->isAdmin() ? 'manager(s)' : 'employee(s)';
+        $message = "Successfully distributed {$leads->count()} lead(s) evenly among {$userCount} {$tierPlural} ({$names}).";
 
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json([
@@ -473,15 +507,7 @@ class LeadController extends Controller
         $this->authorize('update', $lead);
 
         $user = Auth::user();
-        $assignableUsers = collect();
-        if ($user->isAdmin() || $user->isManager()) {
-            $teamIds = \App\Rbac\DataScope::teamIds($user);
-            $assignableUsers = \App\Models\User::query()
-                ->whereIn('id', $teamIds)
-                ->where('is_active', true)
-                ->orderBy('name')
-                ->get(['id', 'name', 'email']);
-        }
+        $assignableUsers = app(\App\Services\LeadHierarchyService::class)->distributableUsers($user);
 
         return view('leads.edit', compact('lead', 'assignableUsers'));
     }

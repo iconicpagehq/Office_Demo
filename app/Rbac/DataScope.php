@@ -99,6 +99,12 @@ final class DataScope
             return self::OWN;
         }
 
+        // Admin always has unrestricted visibility across all modules (including
+        // leads, follow-ups, notes, and sheets created by Managers or Employees).
+        if ($user->isAdmin()) {
+            return self::ALL;
+        }
+
         // Ranked so the strongest scope wins if a user holds several roles.
         $rank = [self::OWN => 1, self::TEAM => 2, self::ALL => 3];
 
@@ -199,9 +205,9 @@ final class DataScope
                 $teamIds = self::teamIds($user);
                 return $query->where(function ($q) use ($teamIds, $user) {
                     $q->whereIn('lead_followups.user_id', $teamIds)
-                        ->orWhereHas('lead', function ($lq) use ($teamIds, $user) {
+                        ->orWhereHas('lead', function ($lq) use ($teamIds) {
                             $lq->whereIn('assigned_to', $teamIds)
-                                ->orWhere('created_by', $user->id);
+                                ->orWhereIn('created_by', $teamIds);
                         });
                 });
             }
@@ -277,7 +283,7 @@ final class DataScope
                 if ($scope === self::TEAM) {
                     $teamIds = array_map('intval', self::teamIds($user));
                     return in_array((int) $lead->assigned_to, $teamIds, true)
-                        || (int) $lead->created_by === (int) $user->id;
+                        || in_array((int) $lead->created_by, $teamIds, true);
                 }
                 return (int) $lead->assigned_to === (int) $user->id;
             }
