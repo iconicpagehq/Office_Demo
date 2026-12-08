@@ -172,6 +172,15 @@ class LeadController extends Controller
     {
         $this->authorize('import', Lead::class);
 
+        $rawSheetId = $request->input('lead_sheet_id');
+        if ($rawSheetId === null || $rawSheetId === '') {
+            $rawSheetId = $request->query('lead_sheet_id');
+        }
+        if ($rawSheetId === 'unassigned' || $rawSheetId === '' || $rawSheetId === 'null') {
+            $rawSheetId = null;
+        }
+        $request->merge(['lead_sheet_id' => $rawSheetId]);
+
         $request->validate([
             'file' => 'required|mimes:xlsx,xls,csv,txt|max:5120',
             'lead_sheet_id' => 'nullable|integer|exists:lead_sheets,id',
