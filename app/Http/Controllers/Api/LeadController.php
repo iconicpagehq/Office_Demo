@@ -31,16 +31,12 @@ class LeadController extends BaseApiController
     }
 
     /**
-     * Display a listing of the resource.
+     * Build the filtered & scoped Lead query shared by index() and ids().
      */
-    public function index(Request $request, \App\Services\MarketingAudienceResolver $resolver)
+    private function buildFilteredQuery(Request $request, \App\Services\MarketingAudienceResolver $resolver)
     {
-        $this->authorize('viewAny', Lead::class);
         $user = $request->user();
 
-        // Same audience grammar as the web list and the send (D18): the saved
-        // segment and the panel filters resolve through one place, so
-        // "select all → Email" cannot mean a different set than the page shows.
         $audience = ['filters' => array_filter([
             'search' => $request->query('search'),
             'status' => $request->query('status'),
@@ -56,21 +52,13 @@ class LeadController extends BaseApiController
                 ->find((int) $request->integer('segment'));
 
             if ($segment === null) {
-                // A hand-edited link to a filter this person cannot see must not
-                // fall back to the whole list.
                 $unusableSegment = true;
             } else {
                 $audience['segment_ids'] = [$segment->id];
             }
         }
 
-        $query = $resolver->query($audience, $user)
-            ->with(['creator', 'assignedUser', 'sheet'])
-            ->withCount([
-                'notes',
-                'pendingFollowups as pending_followups_count',
-                'followups as overdue_followups_count' => fn ($q) => $q->where('status', 'pending')->where('followup_date', '<', now()),
-            ]);
+        $query = $resolver->query($audience, $user);
 
         if ($request->filled('sheet_id')) {
             $sheetId = (string) $request->query('sheet_id');
@@ -85,12 +73,50 @@ class LeadController extends BaseApiController
             $query->whereRaw('1 = 0');
         }
 
+        return $query;
+    }
+
+    /**
+     * Display a listing of the resource.
+     */
+    public function index(Request $request, \App\Services\MarketingAudienceResolver $resolver)
+    {
+        $this->authorize('viewAny', Lead::class);
+
+        $query = $this->buildFilteredQuery($request, $resolver)
+            ->with(['creator', 'assignedUser', 'sheet'])
+            ->withCount([
+                'notes',
+                'pendingFollowups as pending_followups_count',
+                'followups as overdue_followups_count' => fn ($q) => $q->where('status', 'pending')->where('followup_date', '<', now()),
+            ]);
+
         $leads = $query->latest()->paginate(15)->withQueryString();
 
         return $this->sendResponse(
             LeadResource::collection($leads)->response()->getData(true),
             'Leads retrieved successfully.'
         );
+    }
+
+    /**
+     * Return all lead IDs matching the current filters/sheet/scope across every page.
+     */
+    public function ids(Request $request, \App\Services\MarketingAudienceResolver $resolver)
+    {
+        $this->authorize('viewAny', Lead::class);
+
+        $ids = $this->buildFilteredQuery($request, $resolver)
+            ->latest()
+            ->pluck('leads.id')
+            ->map(static fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        return $this->sendResponse([
+            'ids' => $ids,
+            'total' => count($ids),
+        ], 'Lead IDs retrieved successfully.');
     }
 
     /**
