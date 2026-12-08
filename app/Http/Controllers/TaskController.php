@@ -139,12 +139,15 @@ class TaskController extends Controller
                 });
             }
         } elseif ($userDept !== '') {
-            $query->where(function ($q) use ($userDept, $user) {
+            $query->where(function ($q) use ($userDept) {
                 $q->whereRaw('LOWER(department) = ?', [$userDept])
-                  ->orWhereHas('assignee', function ($uq) use ($userDept) {
-                      $uq->whereRaw('LOWER(department) = ?', [$userDept]);
-                  })
-                  ->orWhere('assigned_to', $user->id);
+                  ->orWhere(function ($q2) use ($userDept) {
+                      $q2->where(function ($q3) {
+                          $q3->whereNull('department')->orWhere('department', '');
+                      })->whereHas('assignee', function ($uq) use ($userDept) {
+                          $uq->whereRaw('LOWER(department) = ?', [$userDept]);
+                      });
+                  });
             });
         }
 
@@ -280,7 +283,11 @@ class TaskController extends Controller
             $ownDeptCount = Task::query()
                 ->where(function ($q) use ($userDept) {
                     $q->whereRaw('LOWER(department) = ?', [$userDept])
-                      ->orWhereHas('assignee', fn ($uq) => $uq->whereRaw('LOWER(department) = ?', [$userDept]));
+                      ->orWhere(function ($q2) use ($userDept) {
+                          $q2->where(function ($q3) {
+                              $q3->whereNull('department')->orWhere('department', '');
+                          })->whereHas('assignee', fn ($uq) => $uq->whereRaw('LOWER(department) = ?', [$userDept]));
+                      });
                 })
                 ->where(function ($q) use ($startOfMonth, $endOfMonth) {
                     $q->whereNotIn('status', ['completed', 'cancelled'])
