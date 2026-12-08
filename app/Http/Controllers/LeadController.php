@@ -175,9 +175,11 @@ class LeadController extends Controller
         $request->merge(['lead_sheet_id' => $rawSheetId]);
 
         $request->validate([
-            'file' => 'required|mimes:xlsx,xls,csv,txt|max:5120',
+            'file' => 'required|mimes:xlsx,xls,csv,txt|max:25600',
             'lead_sheet_id' => 'nullable|integer|exists:lead_sheets,id',
         ]);
+
+        @set_time_limit(180);
 
         $sheetId = $request->filled('lead_sheet_id') ? (int) $request->input('lead_sheet_id') : null;
         $sheet = $sheetId ? \App\Models\LeadSheet::find($sheetId) : null;
@@ -379,7 +381,7 @@ class LeadController extends Controller
 
         $request->validate([
             'lead_ids' => 'required|array|min:1',
-            'lead_ids.*' => 'required|exists:leads,id',
+            'lead_ids.*' => 'required|integer',
             'assigned_to' => 'required|exists:users,id',
         ]);
 
@@ -393,28 +395,68 @@ class LeadController extends Controller
             return redirect()->route('leads.index')->with('error', $err);
         }
 
-        $leads = Lead::query()
-            ->applyDataScope($actor, 'leads')
-            ->whereIn('id', $request->lead_ids)
-            ->get();
+        @set_time_limit(120);
 
+        $requestedLeadIds = array_values(array_unique(array_map('intval', $request->lead_ids)));
+        $matchedLeads = [];
+        foreach (array_chunk($requestedLeadIds, 900) as $idChunk) {
+            $rows = Lead::query()
+                ->applyDataScope($actor, 'leads')
+                ->whereIn('id', $idChunk)
+                ->get(['id', 'assigned_to']);
+            foreach ($rows as $row) {
+                $matchedLeads[] = [
+                    'id' => (int) $row->id,
+                    'old_assigned_to' => $row->assigned_to ? (string) $row->assigned_to : null,
+                ];
+            }
+        }
+
+        $matchedCount = count($matchedLeads);
         $tierLabel = $actor->isAdmin() ? 'Manager' : 'Employee';
-        foreach ($leads as $lead) {
-            $oldAssignee = $lead->assignedUser;
-            $lead->update(['assigned_to' => $newAssignee->id]);
-            $this->logActivity($lead, 'assigned', "Bulk reassigned to {$tierLabel} {$newAssignee->name}", $oldAssignee?->id, (string) $newAssignee->id);
+        $now = now()->format('Y-m-d H:i:s');
+        $actorId = $actor->id;
+
+        if ($matchedCount > 0) {
+            $matchedIds = array_column($matchedLeads, 'id');
+            DB::transaction(function () use ($matchedIds, $matchedLeads, $newAssignee, $tierLabel, $now, $actorId) {
+                foreach (array_chunk($matchedIds, 900) as $chunk) {
+                    Lead::whereIn('id', $chunk)->update([
+                        'assigned_to' => $newAssignee->id,
+                        'updated_at' => $now,
+                    ]);
+                }
+
+                $desc = "Bulk reassigned to {$tierLabel} {$newAssignee->name}";
+                $activityRows = [];
+                foreach ($matchedLeads as $item) {
+                    $activityRows[] = [
+                        'lead_id' => $item['id'],
+                        'user_id' => $actorId,
+                        'activity_type' => 'assigned',
+                        'description' => $desc,
+                        'old_value' => $item['old_assigned_to'],
+                        'new_value' => (string) $newAssignee->id,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+                foreach (array_chunk($activityRows, 500) as $actBatch) {
+                    DB::table('lead_activities')->insert($actBatch);
+                }
+            });
         }
 
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => count($leads) . " lead(s) successfully reassigned to {$newAssignee->name}.",
-                'count' => count($leads),
+                'message' => "{$matchedCount} lead(s) successfully reassigned to {$newAssignee->name}.",
+                'count' => $matchedCount,
                 'assigned_user' => $newAssignee,
             ]);
         }
 
-        return redirect()->route('leads.index')->with('success', count($leads) . " lead(s) successfully reassigned to {$newAssignee->name}.");
+        return redirect()->route('leads.index')->with('success', "{$matchedCount} lead(s) successfully reassigned to {$newAssignee->name}.");
     }
 
     /**
@@ -428,7 +470,7 @@ class LeadController extends Controller
 
         $request->validate([
             'lead_ids' => 'required|array|min:1',
-            'lead_ids.*' => 'required|exists:leads,id',
+            'lead_ids.*' => 'required|integer',
             'user_ids' => 'required|array|min:1',
             'user_ids.*' => 'required|exists:users,id',
         ]);
@@ -464,35 +506,74 @@ class LeadController extends Controller
             return redirect()->route('leads.index')->with('error', "Please select at least one active {$tierPlural} to distribute leads.");
         }
 
-        $leads = Lead::query()
-            ->applyDataScope($actor, 'leads')
-            ->whereIn('id', $request->lead_ids)
-            ->get();
+        @set_time_limit(120);
+
+        $requestedLeadIds = array_values(array_unique(array_map('intval', $request->lead_ids)));
+        $matchedLeads = [];
+        foreach (array_chunk($requestedLeadIds, 900) as $idChunk) {
+            $rows = Lead::query()
+                ->applyDataScope($actor, 'leads')
+                ->whereIn('id', $idChunk)
+                ->orderBy('id')
+                ->get(['id', 'assigned_to']);
+            foreach ($rows as $row) {
+                $matchedLeads[] = [
+                    'id' => (int) $row->id,
+                    'old_assigned_to' => $row->assigned_to ? (string) $row->assigned_to : null,
+                ];
+            }
+        }
+
+        $matchedCount = count($matchedLeads);
         $userCount = $users->count();
         $tierLabel = $actor->isAdmin() ? 'Manager' : 'Employee';
+        $now = now()->format('Y-m-d H:i:s');
+        $actorId = $actor->id;
 
-        foreach ($leads as $index => $lead) {
-            $assignee = $users[$index % $userCount];
-            $oldAssignee = $lead->assignedUser;
-            $lead->update(['assigned_to' => $assignee->id]);
-            $this->logActivity(
-                $lead,
-                'assigned',
-                "Auto-distributed (Round-Robin) to {$tierLabel} {$assignee->name}",
-                $oldAssignee?->id,
-                (string) $assignee->id
-            );
+        if ($matchedCount > 0) {
+            $buckets = [];
+            $activityRows = [];
+
+            foreach ($matchedLeads as $index => $item) {
+                $assignee = $users[$index % $userCount];
+                $buckets[$assignee->id][] = $item['id'];
+                $activityRows[] = [
+                    'lead_id' => $item['id'],
+                    'user_id' => $actorId,
+                    'activity_type' => 'assigned',
+                    'description' => "Auto-distributed (Round-Robin) to {$tierLabel} {$assignee->name}",
+                    'old_value' => $item['old_assigned_to'],
+                    'new_value' => (string) $assignee->id,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+
+            DB::transaction(function () use ($buckets, $activityRows, $now) {
+                foreach ($buckets as $assigneeId => $idsForAssignee) {
+                    foreach (array_chunk($idsForAssignee, 900) as $chunk) {
+                        Lead::whereIn('id', $chunk)->update([
+                            'assigned_to' => $assigneeId,
+                            'updated_at' => $now,
+                        ]);
+                    }
+                }
+
+                foreach (array_chunk($activityRows, 500) as $actBatch) {
+                    DB::table('lead_activities')->insert($actBatch);
+                }
+            });
         }
 
         $names = $users->pluck('name')->join(', ', ' and ');
         $tierPlural = $actor->isAdmin() ? 'manager(s)' : 'employee(s)';
-        $message = "Successfully distributed {$leads->count()} lead(s) evenly among {$userCount} {$tierPlural} ({$names}).";
+        $message = "Successfully distributed {$matchedCount} lead(s) evenly among {$userCount} {$tierPlural} ({$names}).";
 
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json([
                 'success' => true,
                 'message' => $message,
-                'count' => $leads->count(),
+                'count' => $matchedCount,
             ]);
         }
 

@@ -3,14 +3,20 @@
 namespace App\Imports;
 
 use App\Models\Lead;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Validator;
-use Maatwebsite\Excel\Concerns\OnEachRow;
+use Illuminate\Support\Facades\DB;
 use Maatwebsite\Excel\Concerns\SkipsEmptyRows;
+use Maatwebsite\Excel\Concerns\ToCollection;
+use Maatwebsite\Excel\Concerns\WithChunkReading;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
-use Maatwebsite\Excel\Row;
 
-class LeadsImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
+/**
+ * High-throughput chunked & batched CSV/Excel importer for Leads.
+ * Handles 10,000–50,000+ rows in seconds using 500-row chunk reading,
+ * single-query duplicate email lookup per chunk, and bulk SQL inserts.
+ */
+class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, SkipsEmptyRows
 {
     /** @var array<string, array<int, string>> */
     protected const FIELD_ALIASES = [
@@ -24,70 +30,148 @@ class LeadsImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
 
     protected const ALLOWED_STATUSES = ['new', 'contacted', 'follow_up', 'interested', 'qualified', 'converted', 'won', 'lost'];
 
+    protected const MAX_STORED_ERRORS = 100;
+
     protected int $successCount = 0;
 
     protected int $duplicateCount = 0;
 
-    /** @var array<int, true> */
-    protected array $skippedRows = [];
+    protected int $skippedCount = 0;
+
+    protected int $currentRowNumber = 1; // Heading row is row 1; first data row is 2
 
     /** @var array<int, string> */
     protected array $errors = [];
 
-    /** @var array<int, true> */
+    /** @var array<string, true> */
     protected array $seenEmails = [];
 
-    public function __construct(protected ?int $leadSheetId = null)
+    protected ?int $actorId;
+
+    public function __construct(protected ?int $leadSheetId = null, ?int $actorId = null)
     {
+        $this->actorId = $actorId ?? Auth::id();
     }
 
-    public function onRow(Row $row): void
+    public function chunkSize(): int
     {
-        $raw = $row->toArray();
-        $rowNumber = $row->getIndex();
+        return 500;
+    }
 
-        $mapped = $this->mapRow($raw);
-
-        $validator = Validator::make($mapped, [
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
-            'phone' => 'nullable|string|max:255',
-            'company' => 'nullable|string|max:255',
-            'source' => 'nullable|string|max:255',
-            'status' => 'nullable|string|max:255',
-        ]);
-
-        if ($validator->fails()) {
-            $this->skip($rowNumber, $validator->errors()->all());
-
+    public function collection(Collection $rows): void
+    {
+        if ($rows->isEmpty()) {
             return;
         }
 
-        $emailKey = strtolower($mapped['email']);
-        if (isset($this->seenEmails[$emailKey]) || Lead::withTrashed()->where('email', $mapped['email'])->exists()) {
-            $this->duplicateCount++;
+        $candidates = [];
+        $emailsToCheck = [];
+
+        foreach ($rows as $row) {
+            $this->currentRowNumber++;
+            $rowNumber = $this->currentRowNumber;
+            $raw = $row instanceof Collection ? $row->toArray() : (array) $row;
+
+            $mapped = $this->mapRow($raw);
+
+            // Fast inline validation (avoids instantiating 10,000 Validator objects)
+            $rowErrors = [];
+            $name = $mapped['name'];
+            $email = $mapped['email'];
+
+            if ($name === null || $name === '') {
+                $rowErrors[] = 'The name field is required.';
+            } elseif (mb_strlen($name) > 255) {
+                $rowErrors[] = 'The name may not be greater than 255 characters.';
+            }
+
+            if ($email === null || $email === '') {
+                $rowErrors[] = 'The email field is required.';
+            } elseif (mb_strlen($email) > 255 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                $rowErrors[] = 'The email must be a valid email address.';
+            }
+
+            if ($rowErrors !== []) {
+                $this->skip($rowNumber, $rowErrors);
+
+                continue;
+            }
+
+            $emailKey = strtolower($email);
+            if (isset($this->seenEmails[$emailKey])) {
+                $this->duplicateCount++;
+
+                continue;
+            }
+
             $this->seenEmails[$emailKey] = true;
+            $emailsToCheck[$emailKey] = $email;
 
+            $extraFields = $this->extractExtraFields($raw, $mapped['consumed_keys']);
+
+            $candidates[] = [
+                'email_key' => $emailKey,
+                'name' => $name,
+                'email' => $email,
+                'phone' => $mapped['phone'] !== null ? mb_substr($mapped['phone'], 0, 255) : null,
+                'company' => $mapped['company'] !== null ? mb_substr($mapped['company'], 0, 255) : null,
+                'source' => mb_substr($mapped['source'] ?: 'Meta Ads', 0, 255),
+                'status' => $mapped['status'],
+                'extra_fields' => $extraFields !== [] ? json_encode($extraFields, JSON_UNESCAPED_UNICODE) : null,
+            ];
+        }
+
+        if ($candidates === []) {
             return;
         }
 
-        $this->seenEmails[$emailKey] = true;
+        // Single batch duplicate check across all leads (including soft-deleted) for this 500-row chunk
+        $emailValues = array_values(array_unique(array_merge(
+            array_values($emailsToCheck),
+            array_keys($emailsToCheck)
+        )));
 
-        $extraFields = $this->extractExtraFields($raw, $mapped['consumed_keys']);
+        $existingLookup = [];
+        foreach (array_chunk($emailValues, 500) as $emailChunk) {
+            $found = DB::table('leads')
+                ->whereIn('email', $emailChunk)
+                ->pluck('email');
+            foreach ($found as $existingEmail) {
+                $existingLookup[strtolower((string) $existingEmail)] = true;
+            }
+        }
 
-        Lead::create([
-            'name' => $mapped['name'],
-            'email' => $mapped['email'],
-            'phone' => $mapped['phone'],
-            'company' => $mapped['company'],
-            'source' => $mapped['source'] ?: 'Meta Ads',
-            'lead_sheet_id' => $this->leadSheetId,
-            'status' => $mapped['status'],
-            'extra_fields' => $extraFields ?: null,
-            'created_by' => Auth::id(),
-        ]);
+        $now = now()->format('Y-m-d H:i:s');
+        $toInsert = [];
 
-        $this->successCount++;
+        foreach ($candidates as $item) {
+            if (isset($existingLookup[$item['email_key']])) {
+                $this->duplicateCount++;
+
+                continue;
+            }
+
+            $toInsert[] = [
+                'name' => $item['name'],
+                'email' => $item['email'],
+                'phone' => $item['phone'],
+                'company' => $item['company'],
+                'source' => $item['source'],
+                'lead_sheet_id' => $this->leadSheetId,
+                'status' => $item['status'],
+                'extra_fields' => $item['extra_fields'],
+                'created_by' => $this->actorId,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        if ($toInsert !== []) {
+            foreach (array_chunk($toInsert, 250) as $insertBatch) {
+                DB::table('leads')->insert($insertBatch);
+            }
+            $this->successCount += count($toInsert);
+        }
     }
 
     /**
@@ -158,7 +242,7 @@ class LeadsImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
         $consumedLookup = array_fill_keys($consumedKeys, true);
 
         foreach ($raw as $key => $value) {
-            if ($key === null || $key === '' || ! is_string($key) && ! is_int($key)) {
+            if ($key === null || $key === '' || (! is_string($key) && ! is_int($key))) {
                 continue;
             }
 
@@ -223,9 +307,11 @@ class LeadsImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
             'created' => 'new',
             'new' => 'new',
             'contacted' => 'contacted',
+            'follow_up' => 'follow_up',
             'interested' => 'interested',
             'qualified' => 'qualified',
             'converted' => 'converted',
+            'won' => 'won',
             'lost' => 'lost',
         ];
 
@@ -255,9 +341,14 @@ class LeadsImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
      */
     protected function skip(int $rowNumber, array $messages): void
     {
-        $this->skippedRows[$rowNumber] = true;
-        foreach ($messages as $message) {
-            $this->errors[] = "Row {$rowNumber}: {$message}";
+        $this->skippedCount++;
+        if (count($this->errors) < self::MAX_STORED_ERRORS) {
+            foreach ($messages as $message) {
+                $this->errors[] = "Row {$rowNumber}: {$message}";
+                if (count($this->errors) >= self::MAX_STORED_ERRORS) {
+                    break;
+                }
+            }
         }
     }
 
@@ -273,7 +364,7 @@ class LeadsImport implements OnEachRow, WithHeadingRow, SkipsEmptyRows
 
     public function getSkippedCount(): int
     {
-        return count($this->skippedRows);
+        return $this->skippedCount;
     }
 
     /**

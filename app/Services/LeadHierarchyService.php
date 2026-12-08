@@ -72,13 +72,9 @@ class LeadHierarchyService
     public function filterableUsers(User $actor): Collection
     {
         if ($actor->isAdmin()) {
-            $leadUserIds = Lead::query()
-                ->select('assigned_to', 'created_by')
-                ->get()
-                ->flatMap(fn (Lead $l) => array_filter([$l->assigned_to, $l->created_by]))
-                ->unique()
-                ->values()
-                ->all();
+            $assignedIds = Lead::query()->whereNotNull('assigned_to')->distinct()->pluck('assigned_to')->all();
+            $creatorIds = Lead::query()->whereNotNull('created_by')->distinct()->pluck('created_by')->all();
+            $leadUserIds = array_values(array_unique(array_map('intval', array_merge($assignedIds, $creatorIds))));
 
             $all = User::query()
                 ->where('is_active', true)
