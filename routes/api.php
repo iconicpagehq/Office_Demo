@@ -44,6 +44,15 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
         return $request->user();
     });
 
+    // ---- Unified Personal Email Inbox (IMAP, strictly scoped to signed-in user) ----
+    Route::get('email-inbox', [\App\Http\Controllers\Api\EmailInboxController::class, 'index']);
+    Route::post('email-inbox/mailboxes', [\App\Http\Controllers\Api\EmailInboxController::class, 'storeMailbox']);
+    Route::post('email-inbox/mailboxes/{mailbox}/sync', [\App\Http\Controllers\Api\EmailInboxController::class, 'syncMailbox']);
+    Route::delete('email-inbox/mailboxes/{mailbox}', [\App\Http\Controllers\Api\EmailInboxController::class, 'destroyMailbox']);
+    Route::post('email-inbox/sync-all', [\App\Http\Controllers\Api\EmailInboxController::class, 'syncAll']);
+    Route::get('email-inbox/messages/{message}', [\App\Http\Controllers\Api\EmailInboxController::class, 'showMessage']);
+    Route::patch('email-inbox/messages/{message}', [\App\Http\Controllers\Api\EmailInboxController::class, 'updateMessage']);
+
     // ---- Leads --------------------------------------------------------------
     Route::get('lead-sheets', [\App\Http\Controllers\Api\LeadSheetController::class, 'index'])
         ->middleware('permission:leads.view');
