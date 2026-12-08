@@ -127,14 +127,24 @@ class TaskController extends Controller
             $query->where('project_id', $request->input('project_id'));
         }
 
-        // Filter: Department
-        if ($request->filled('department')) {
-            $deptVal = strtolower((string) $request->input('department'));
-            $query->where(function ($q) use ($deptVal) {
-                $q->whereRaw('LOWER(department) = ?', [$deptVal])
-                  ->orWhereHas('assignee', function ($uq) use ($deptVal) {
-                      $uq->whereRaw('LOWER(department) = ?', [$deptVal]);
-                  });
+        // Filter: Department (Admins can filter any department; non-admins are locked to their own department)
+        if ($user->isAdmin()) {
+            if ($request->filled('department')) {
+                $deptVal = strtolower((string) $request->input('department'));
+                $query->where(function ($q) use ($deptVal) {
+                    $q->whereRaw('LOWER(department) = ?', [$deptVal])
+                      ->orWhereHas('assignee', function ($uq) use ($deptVal) {
+                          $uq->whereRaw('LOWER(department) = ?', [$deptVal]);
+                      });
+                });
+            }
+        } elseif ($userDept !== '') {
+            $query->where(function ($q) use ($userDept, $user) {
+                $q->whereRaw('LOWER(department) = ?', [$userDept])
+                  ->orWhereHas('assignee', function ($uq) use ($userDept) {
+                      $uq->whereRaw('LOWER(department) = ?', [$userDept]);
+                  })
+                  ->orWhere('assigned_to', $user->id);
             });
         }
 
@@ -221,18 +231,22 @@ class TaskController extends Controller
             ? Customer::query()->forUser($user)->orderBy('name')->get(['id', 'name'])
             : collect();
 
-        // Collect all distinct active departments
-        $departments = Department::where('is_active', true)->orderBy('name')->pluck('name')
-            ->merge(Task::whereNotNull('department')->where('department', '!=', '')->distinct()->pluck('department'))
-            ->map(fn ($d) => strtolower(trim((string) $d)))
-            ->unique()
-            ->filter()
-            ->values();
+        // Collect distinct active departments (Admin sees all; non-admin sees only their own department)
+        if ($user->isAdmin()) {
+            $departments = Department::where('is_active', true)->orderBy('name')->pluck('name')
+                ->merge(Task::whereNotNull('department')->where('department', '!=', '')->distinct()->pluck('department'))
+                ->map(fn ($d) => strtolower(trim((string) $d)))
+                ->unique()
+                ->filter()
+                ->values();
+        } else {
+            $departments = $userDept !== '' ? collect([$userDept]) : collect();
+        }
 
         // Department task counters for quick-classification pill bar
         $departmentCounters = [];
         $totalCompanyTasks = 0;
-        if ($isManager) {
+        if ($user->isAdmin()) {
             $deptCountsRaw = Task::select('department', DB::raw('count(*) as total'))
                 ->whereNotNull('department')
                 ->where('department', '!=', '')
@@ -262,6 +276,21 @@ class TaskController extends Controller
                   ->orWhereBetween('due_date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
                   ->orWhereBetween('completed_at', [$startOfMonth, $endOfMonth]);
             })->count();
+        } elseif ($isManager && $userDept !== '') {
+            $ownDeptCount = Task::query()
+                ->where(function ($q) use ($userDept) {
+                    $q->whereRaw('LOWER(department) = ?', [$userDept])
+                      ->orWhereHas('assignee', fn ($uq) => $uq->whereRaw('LOWER(department) = ?', [$userDept]));
+                })
+                ->where(function ($q) use ($startOfMonth, $endOfMonth) {
+                    $q->whereNotIn('status', ['completed', 'cancelled'])
+                      ->orWhereBetween('created_at', [$startOfMonth, $endOfMonth])
+                      ->orWhereBetween('due_date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
+                      ->orWhereBetween('completed_at', [$startOfMonth, $endOfMonth]);
+                })
+                ->count();
+            $departmentCounters[$userDept] = $ownDeptCount;
+            $totalCompanyTasks = $ownDeptCount;
         }
 
         if ($request->wantsJson() || $request->ajax()) {
