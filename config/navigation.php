@@ -319,6 +319,14 @@ return [
             'items' => [
 
                 [
+                    'label' => 'Finance',
+                    'icon' => 'M3 7.5A2.5 2.5 0 015.5 5h12A2.5 2.5 0 0120 7.5V9h-4.5a3 3 0 000 6H20v1.5a2.5 2.5 0 01-2.5 2.5h-12A2.5 2.5 0 013 16.5v-9zM20 11h-4.5a1 1 0 000 2H20v-2z',
+                    'url' => '/finance',
+                    'permission' => 'invoices.view',
+                    'active' => [],
+                ],
+
+                [
                     'label' => 'Invoices',
                     'icon' => 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
                     'permission' => 'invoices.view',

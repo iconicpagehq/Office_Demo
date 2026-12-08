@@ -995,6 +995,12 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
         Route::post('recognitions/{award}/revoke', [\App\Http\Controllers\Admin\RecognitionController::class, 'revoke'])
             ->whereNumber('award')->middleware('permission:recognitions.manage');
     });
+
+    // ---- Finance (Company Project Finance + All-Over Company Ledger) ---------
+    Route::prefix('finance')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Api\FinanceController::class, 'index']);
+        Route::post('monthly-entry', [\App\Http\Controllers\Api\FinanceController::class, 'upsertMonthlyEntry']);
+    });
 });
 
 require __DIR__ . '/appapi.php';
