@@ -254,6 +254,19 @@ class TaskService
 
             $task->save();
 
+            // Keep sub-tasks in sync when the main task is completed or explicitly reopened to Open
+            if ($task->subtasks()->exists()) {
+                if ($newStatus === 'completed') {
+                    $task->subtasks()->where('is_completed', false)->update(['is_completed' => true]);
+                    if ((int) $task->progress !== 100) {
+                        $task->update(['progress' => 100]);
+                    }
+                } elseif ($oldStatus === 'completed' && $newStatus === 'open') {
+                    $task->subtasks()->update(['is_completed' => false]);
+                    $task->update(['progress' => 0]);
+                }
+            }
+
             if ($oldStatus !== $newStatus) {
                 if ($newStatus === 'completed') {
                     try {
@@ -347,14 +360,30 @@ class TaskService
                 $task->progress = max(0, min(100, (int) $data['progress']));
             }
 
+            $oldStatus = $task->status;
             if (isset($data['status'])) {
                 $task->status = $data['status'];
+                if ($data['status'] === 'completed') {
+                    $task->progress = 100;
+                    $task->completed_at = $task->completed_at ?? now();
+                } elseif ($oldStatus === 'completed') {
+                    $task->completed_at = null;
+                }
             }
 
             $isDirty = $task->isDirty();
             $dirtyFields = array_keys($task->getDirty());
 
             $task->save();
+
+            if (isset($data['status']) && $task->subtasks()->exists()) {
+                if ($data['status'] === 'completed') {
+                    $task->subtasks()->where('is_completed', false)->update(['is_completed' => true]);
+                } elseif ($oldStatus === 'completed' && $data['status'] === 'open') {
+                    $task->subtasks()->update(['is_completed' => false]);
+                    $task->update(['progress' => 0]);
+                }
+            }
 
             if ($isDirty) {
                 TaskActivityLog::create([

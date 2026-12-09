@@ -193,8 +193,10 @@ class Task extends Model
         // ticking every item closes the task, unticking any reopens it.
         if ($progress === 100 && ! $this->isCompleted() && $this->status !== 'cancelled') {
             $attributes['status'] = 'completed';
+            $attributes['completed_at'] = $this->completed_at ?? now();
         } elseif ($progress < 100 && $this->isCompleted()) {
             $attributes['status'] = 'in_progress';
+            $attributes['completed_at'] = null;
         }
 
         if ($attributes !== []) {
