@@ -270,7 +270,7 @@ class ProjectController extends Controller
         $user = $request->user();
 
         if (! $project->canBeAccessedBy($user)) {
-            abort(403, 'Access denied. You do not have permission to view projects from another department.');
+            abort(403, 'Access denied. You do not have permission to view this project.');
         }
 
         $canViewFinance = $this->canViewFinance($user);
