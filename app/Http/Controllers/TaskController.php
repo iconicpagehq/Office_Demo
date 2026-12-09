@@ -139,19 +139,9 @@ class TaskController extends Controller
             $query->where('project_id', $request->input('project_id'));
         }
 
-        // Filter: Department (Admins can filter any department; non-admins are locked to their own department or tasks directly involving them)
-        if ($user->isAdmin()) {
-            if ($request->filled('department')) {
-                $deptVal = strtolower((string) $request->input('department'));
-                $query->where(function ($q) use ($deptVal) {
-                    $q->whereRaw('LOWER(department) = ?', [$deptVal])
-                      ->orWhereHas('assignee', function ($uq) use ($deptVal) {
-                          $uq->whereRaw('LOWER(department) = ?', [$deptVal]);
-                      });
-                });
-            }
-        } elseif ($userDept !== '') {
-            $query->where(function ($q) use ($userDept, $user) {
+        // Non-admin visibility guard: own department OR directly assigned / created / sub-task assignee
+        $applyNonAdminVisibility = function ($q) use ($userDept, $user) {
+            if ($userDept !== '') {
                 $q->whereRaw('LOWER(department) = ?', [$userDept])
                   ->orWhere('assigned_to', $user->id)
                   ->orWhere('assigned_by', $user->id)
@@ -163,7 +153,40 @@ class TaskController extends Controller
                           $uq->whereRaw('LOWER(department) = ?', [$userDept]);
                       });
                   });
-            });
+            } else {
+                $q->where('assigned_to', $user->id)
+                  ->orWhere('assigned_by', $user->id)
+                  ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
+            }
+        };
+
+        // Filter: Department (Admins can filter any department; non-admins stay scoped to visible tasks and can sub-filter them)
+        if ($user->isAdmin()) {
+            if ($request->filled('department')) {
+                $deptVal = strtolower((string) $request->input('department'));
+                $query->where(function ($q) use ($deptVal) {
+                    $q->whereRaw('LOWER(department) = ?', [$deptVal])
+                      ->orWhereHas('assignee', function ($uq) use ($deptVal) {
+                          $uq->whereRaw('LOWER(department) = ?', [$deptVal]);
+                      });
+                });
+            }
+        } else {
+            $query->where($applyNonAdminVisibility);
+
+            if ($request->filled('department')) {
+                $deptVal = strtolower(trim((string) $request->input('department')));
+                $query->where(function ($q) use ($deptVal) {
+                    $q->whereRaw('LOWER(department) = ?', [$deptVal])
+                      ->orWhere(function ($q2) use ($deptVal) {
+                          $q2->where(function ($q3) {
+                              $q3->whereNull('department')->orWhere('department', '');
+                          })->whereHas('assignee', function ($uq) use ($deptVal) {
+                              $uq->whereRaw('LOWER(department) = ?', [$deptVal]);
+                          });
+                      });
+                });
+            }
         }
 
         // Search: Task ID, title, project name, description, or outcomes
@@ -256,7 +279,10 @@ class TaskController extends Controller
             ? Customer::query()->forUser($user)->orderBy('name')->get(['id', 'name'])
             : collect();
 
-        // Collect distinct active departments (Admin sees all; non-admin sees only their own department)
+        // Collect active departments and per-department counters
+        // Admins see all departments; non-admins see their own department plus any other department present in their visible tasks
+        $departmentCounters = [];
+        $totalCompanyTasks = 0;
         if ($user->isAdmin()) {
             $departments = Department::where('is_active', true)->orderBy('name')->pluck('name')
                 ->merge(Task::whereNotNull('department')->where('department', '!=', '')->distinct()->pluck('department'))
@@ -264,14 +290,7 @@ class TaskController extends Controller
                 ->unique()
                 ->filter()
                 ->values();
-        } else {
-            $departments = $userDept !== '' ? collect([$userDept]) : collect();
-        }
 
-        // Department task counters for quick-classification pill bar
-        $departmentCounters = [];
-        $totalCompanyTasks = 0;
-        if ($user->isAdmin()) {
             $deptCountsRaw = Task::select('department', DB::raw('count(*) as total'))
                 ->whereNotNull('department')
                 ->where('department', '!=', '')
@@ -301,25 +320,38 @@ class TaskController extends Controller
                   ->orWhereBetween('due_date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
                   ->orWhereBetween('completed_at', [$startOfMonth, $endOfMonth]);
             })->count();
-        } elseif ($isManager && $userDept !== '') {
-            $ownDeptCount = Task::query()
-                ->where(function ($q) use ($userDept) {
-                    $q->whereRaw('LOWER(department) = ?', [$userDept])
-                      ->orWhere(function ($q2) use ($userDept) {
-                          $q2->where(function ($q3) {
-                              $q3->whereNull('department')->orWhere('department', '');
-                          })->whereHas('assignee', fn ($uq) => $uq->whereRaw('LOWER(department) = ?', [$userDept]));
-                      });
-                })
+        } else {
+            $visibleCounterTasks = Task::query()
+                ->with('assignee:id,department')
+                ->where($applyNonAdminVisibility)
                 ->where(function ($q) use ($startOfMonth, $endOfMonth) {
                     $q->whereNotIn('status', ['completed', 'cancelled'])
                       ->orWhereBetween('created_at', [$startOfMonth, $endOfMonth])
                       ->orWhereBetween('due_date', [$startOfMonth->toDateString(), $endOfMonth->toDateString()])
                       ->orWhereBetween('completed_at', [$startOfMonth, $endOfMonth]);
                 })
-                ->count();
-            $departmentCounters[$userDept] = $ownDeptCount;
-            $totalCompanyTasks = $ownDeptCount;
+                ->get(['id', 'department', 'assigned_to']);
+
+            foreach ($visibleCounterTasks as $vt) {
+                $resolvedDept = strtolower(trim((string) ($vt->department ?: ($vt->assignee?->department ?? ''))));
+                if ($resolvedDept === '') {
+                    continue;
+                }
+                $departmentCounters[$resolvedDept] = ($departmentCounters[$resolvedDept] ?? 0) + 1;
+            }
+
+            $deptList = collect();
+            if ($userDept !== '') {
+                $deptList->push($userDept);
+                $departmentCounters[$userDept] = $departmentCounters[$userDept] ?? 0;
+            }
+            foreach (array_keys($departmentCounters) as $d) {
+                if (!$deptList->contains($d)) {
+                    $deptList->push($d);
+                }
+            }
+            $departments = $deptList->values();
+            $totalCompanyTasks = $visibleCounterTasks->count();
         }
 
         if ($request->wantsJson() || $request->ajax()) {
