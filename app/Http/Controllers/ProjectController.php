@@ -61,7 +61,10 @@ class ProjectController extends Controller
         $memberRosterMap = [];
 
         $cards = $projects->map(function (Project $project) use ($user, $canViewFinance, $periodStart, &$overviewCounts, &$memberRosterMap) {
-            $taskQuery = $project->tasks()->with(['assignee:id,name,avatar,department,designation', 'subtasks']);
+            $taskQuery = $project->tasks()->with([
+                'assignee:id,name,avatar,department,designation',
+                'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar,department,designation')->orderBy('sort_order')->orderBy('id'),
+            ]);
 
             if (! $user->isAdmin()) {
                 $taskQuery->where(function ($q) use ($user) {
@@ -336,7 +339,7 @@ class ProjectController extends Controller
                 'creator',
                 'workLogs',
                 'attachments.user',
-                'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar')->orderBy('sort_order')->orderBy('id'),
+                'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar,department,designation')->orderBy('sort_order')->orderBy('id'),
             ])
             ->withCount([
                 'subtasks',
@@ -1212,18 +1215,35 @@ class ProjectController extends Controller
 
         foreach ($tasks as $task) {
             $assignee = $task->assignee;
-            if (! $assignee || isset($byId[$assignee->id])) {
-                continue;
+            if ($assignee && ! isset($byId[$assignee->id])) {
+                $byId[$assignee->id] = [
+                    'id' => $assignee->id,
+                    'name' => $assignee->name,
+                    'avatar_url' => $assignee->avatar_url,
+                    'department' => $assignee->department,
+                    'designation' => $assignee->designation,
+                    'role' => 'member',
+                    'explicit' => false,
+                ];
             }
-            $byId[$assignee->id] = [
-                'id' => $assignee->id,
-                'name' => $assignee->name,
-                'avatar_url' => $assignee->avatar_url,
-                'department' => $assignee->department,
-                'designation' => $assignee->designation,
-                'role' => 'member',
-                'explicit' => false,
-            ];
+
+            if ($task->relationLoaded('subtasks')) {
+                foreach ($task->subtasks as $subtask) {
+                    $subAssignee = $subtask->assignee;
+                    if (! $subAssignee || isset($byId[$subAssignee->id])) {
+                        continue;
+                    }
+                    $byId[$subAssignee->id] = [
+                        'id' => $subAssignee->id,
+                        'name' => $subAssignee->name,
+                        'avatar_url' => $subAssignee->avatar_url,
+                        'department' => $subAssignee->department,
+                        'designation' => $subAssignee->designation,
+                        'role' => 'member',
+                        'explicit' => false,
+                    ];
+                }
+            }
         }
 
         return collect($byId)
