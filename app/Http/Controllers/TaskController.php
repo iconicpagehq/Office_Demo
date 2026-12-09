@@ -66,10 +66,18 @@ class TaskController extends Controller
         $teamMemberIds = $eligibleEmployees->pluck('id')->push($user->id)->unique()->all();
         $userDept = strtolower(trim((string) $user->department));
 
+        $applyMyScope = function ($q) use ($user) {
+            $q->where(function ($sq) use ($user) {
+                $sq->where('assigned_to', $user->id)
+                   ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
+            });
+        };
+
         $applyManagerScope = function ($q) use ($teamMemberIds, $user, $userDept) {
             $q->where(function ($sq) use ($teamMemberIds, $user, $userDept) {
                 $sq->whereIn('assigned_to', $teamMemberIds)
-                   ->orWhere('assigned_by', $user->id);
+                   ->orWhere('assigned_by', $user->id)
+                   ->orWhereHas('subtasks', fn ($sub) => $sub->whereIn('assigned_to', $teamMemberIds));
 
                 if ($userDept !== '') {
                     $sq->orWhereRaw('LOWER(department) = ?', [$userDept]);
@@ -79,7 +87,7 @@ class TaskController extends Controller
 
         // Scope by tab
         if ($tab === 'my') {
-            $query->where('assigned_to', $user->id);
+            $applyMyScope($query);
         } elseif ($tab === 'created') {
             $query->where('assigned_by', $user->id);
         } elseif ($tab === 'daily') {
@@ -89,7 +97,7 @@ class TaskController extends Controller
                 if ($isManager) {
                     $applyManagerScope($query);
                 } else {
-                    $query->where('assigned_to', $user->id);
+                    $applyMyScope($query);
                 }
             }
         } elseif ($tab === 'overdue') {
@@ -98,7 +106,7 @@ class TaskController extends Controller
                 if ($isManager) {
                     $applyManagerScope($query);
                 } else {
-                    $query->where('assigned_to', $user->id);
+                    $applyMyScope($query);
                 }
             }
         } elseif ($tab === 'team' && $isManager) {
@@ -117,9 +125,13 @@ class TaskController extends Controller
             $query->where('priority', $request->input('priority'));
         }
 
-        // Filter: Assignee (for team / manager views)
+        // Filter: Assignee (for team / manager views; matches direct assignee or sub-task assignee)
         if ($request->filled('assigned_to') && in_array($tab, ['team', 'created', 'overdue'], true)) {
-            $query->where('assigned_to', $request->input('assigned_to'));
+            $targetAssigneeId = (int) $request->input('assigned_to');
+            $query->where(function ($q) use ($targetAssigneeId) {
+                $q->where('assigned_to', $targetAssigneeId)
+                  ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $targetAssigneeId));
+            });
         }
 
         // Filter: Project
@@ -127,7 +139,7 @@ class TaskController extends Controller
             $query->where('project_id', $request->input('project_id'));
         }
 
-        // Filter: Department (Admins can filter any department; non-admins are locked to their own department)
+        // Filter: Department (Admins can filter any department; non-admins are locked to their own department or tasks directly involving them)
         if ($user->isAdmin()) {
             if ($request->filled('department')) {
                 $deptVal = strtolower((string) $request->input('department'));
@@ -139,8 +151,10 @@ class TaskController extends Controller
                 });
             }
         } elseif ($userDept !== '') {
-            $query->where(function ($q) use ($userDept) {
+            $query->where(function ($q) use ($userDept, $user) {
                 $q->whereRaw('LOWER(department) = ?', [$userDept])
+                  ->orWhere('assigned_to', $user->id)
+                  ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id))
                   ->orWhere(function ($q2) use ($userDept) {
                       $q2->where(function ($q3) {
                           $q3->whereNull('department')->orWhere('department', '');
@@ -201,12 +215,19 @@ class TaskController extends Controller
             if ($isManager) {
                 $applyManagerScope($overdueCountQuery);
             } else {
-                $overdueCountQuery->where('assigned_to', $user->id);
+                $applyMyScope($overdueCountQuery);
             }
         }
 
+        $myTotalQuery = Task::query();
+        $applyMyScope($myTotalQuery);
+        $myInProgressQuery = Task::query()->where('status', 'in_progress');
+        $applyMyScope($myInProgressQuery);
+        $myInReviewQuery = Task::query()->where('status', 'in_review');
+        $applyMyScope($myInReviewQuery);
+
         $counters = [
-            'my_total' => Task::where('assigned_to', $user->id)
+            'my_total' => $myTotalQuery
                 ->where(function ($q) use ($startOfMonth, $endOfMonth) {
                     $q->whereNotIn('status', ['completed', 'cancelled'])
                       ->orWhereBetween('created_at', [$startOfMonth, $endOfMonth])
@@ -214,8 +235,8 @@ class TaskController extends Controller
                       ->orWhereBetween('completed_at', [$startOfMonth, $endOfMonth]);
                 })
                 ->count(),
-            'my_in_progress' => Task::where('assigned_to', $user->id)->where('status', 'in_progress')->count(),
-            'my_in_review' => Task::where('assigned_to', $user->id)->where('status', 'in_review')->count(),
+            'my_in_progress' => $myInProgressQuery->count(),
+            'my_in_review' => $myInReviewQuery->count(),
             'my_overdue' => $overdueCountQuery->count(),
             'created_by_me' => Task::where('assigned_by', $user->id)
                 ->where(function ($q) use ($startOfMonth, $endOfMonth) {
@@ -924,7 +945,11 @@ class TaskController extends Controller
         $user = $request->user();
         $today = Carbon::today();
 
-        $tasks = Task::where('assigned_to', $user->id)
+        $tasks = Task::query()
+            ->where(function ($q) use ($user) {
+                $q->where('assigned_to', $user->id)
+                  ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
+            })
             ->where(function ($q) use ($today) {
                 $q->whereIn('status', ['open', 'in_progress', 'blocked', 'on_hold', 'in_review'])
                   ->orWhere(function ($sub) use ($today) {

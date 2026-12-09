@@ -66,7 +66,8 @@ class ProjectController extends Controller
             if (! $user->isAdmin()) {
                 $taskQuery->where(function ($q) use ($user) {
                     $q->where('assigned_to', $user->id)
-                        ->orWhere('assigned_by', $user->id);
+                        ->orWhere('assigned_by', $user->id)
+                        ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
 
                     if ($user->department) {
                         $q->orWhere('department', $user->department);

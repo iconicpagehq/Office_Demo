@@ -317,7 +317,8 @@ class Project extends Model
                 $q->where('created_by', $user->id)
                   ->orWhereHas('tasks', function ($tq) use ($user) {
                       $tq->where('assigned_to', $user->id)
-                         ->orWhere('assigned_by', $user->id);
+                         ->orWhere('assigned_by', $user->id)
+                         ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
                   });
             }
         });
@@ -342,7 +343,8 @@ class Project extends Model
 
         return $this->tasks()->where(function ($q) use ($user) {
             $q->where('assigned_to', $user->id)
-              ->orWhere('assigned_by', $user->id);
+              ->orWhere('assigned_by', $user->id)
+              ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
         })->exists();
     }
 
