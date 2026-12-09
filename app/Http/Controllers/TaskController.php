@@ -154,6 +154,7 @@ class TaskController extends Controller
             $query->where(function ($q) use ($userDept, $user) {
                 $q->whereRaw('LOWER(department) = ?', [$userDept])
                   ->orWhere('assigned_to', $user->id)
+                  ->orWhere('assigned_by', $user->id)
                   ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id))
                   ->orWhere(function ($q2) use ($userDept) {
                       $q2->where(function ($q3) {

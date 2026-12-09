@@ -284,21 +284,23 @@ class ProjectController extends Controller
             'invoices' => fn ($q) => $q->with('payments')->orderByDesc('invoice_date'),
         ]);
 
-        // Assignable staff for Add/Edit task & Team modals
+        // Assignable staff for Add/Edit task & Team modals:
+        //   - Admin & Manager: anyone across all departments in the company (excluding client_reporting, and admin for non-admins)
+        //   - Employee: strictly peers within their own department only
         $employeeQuery = User::active()->with('roles')
-            ->where(function ($q) {
-                $q->whereNull('department')
-                    ->orWhereRaw('LOWER(department) != ?', ['sales']);
-            });
+            ->whereDoesntHave('roles', fn ($r) => $r->where('name', \App\Rbac\Rbac::CLIENT_REPORTING_ROLE));
 
-        if (! $user->isAdmin()) {
-            $employeeQuery->where(function ($q) use ($user) {
-                $q->where('manager_id', $user->id)
-                    ->orWhere('id', $user->id);
-                if ($user->department) {
-                    $q->orWhere('department', $user->department);
+        if (! $user->isAdmin() && ! $user->isManager()) {
+            $userDept = strtolower(trim((string) $user->department));
+            $employeeQuery->where(function ($q) use ($user, $userDept) {
+                if ($userDept !== '') {
+                    $q->whereRaw('LOWER(TRIM(department)) = ?', [$userDept]);
+                } else {
+                    $q->where('id', $user->id);
                 }
             });
+        } elseif (! $user->isAdmin()) {
+            $employeeQuery->whereDoesntHave('roles', fn ($r) => $r->where('name', \App\Rbac\Rbac::ADMIN_ROLE));
         } else {
             $employeeQuery->where(function ($q) use ($user) {
                 $q->whereDoesntHave('roles', fn ($r) => $r->where('name', \App\Rbac\Rbac::ADMIN_ROLE))

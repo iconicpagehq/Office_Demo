@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Task;
 use App\Models\TaskSubtask;
+use App\Models\User;
+use App\Services\TaskService;
 use Illuminate\Http\Request;
 
 /**
@@ -19,6 +21,14 @@ class TaskSubtaskController extends Controller
             'title' => ['required', 'string', 'max:255'],
             'assigned_to' => ['nullable', 'exists:users,id'],
         ]);
+
+        if (! empty($validated['assigned_to'])) {
+            app(TaskService::class)->assertCanAssignTo(
+                $request->user(),
+                User::findOrFail((int) $validated['assigned_to']),
+                'assigned_to'
+            );
+        }
 
         $subtask = $task->subtasks()->create([
             'title' => $validated['title'],
@@ -61,6 +71,13 @@ class TaskSubtaskController extends Controller
             $validated = array_intersect_key($validated, ['is_completed' => true]);
         } elseif (array_key_exists('assigned_to', $validated)) {
             $validated['assigned_to'] = ! empty($validated['assigned_to']) ? (int) $validated['assigned_to'] : null;
+            if ($validated['assigned_to'] !== null) {
+                app(TaskService::class)->assertCanAssignTo(
+                    $user,
+                    User::findOrFail($validated['assigned_to']),
+                    'assigned_to'
+                );
+            }
         }
 
         $subtask->fill($validated)->save();

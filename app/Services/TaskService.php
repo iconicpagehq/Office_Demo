@@ -40,13 +40,8 @@ class TaskService
             $assignedToId = ! empty($data['assigned_to']) ? (int) $data['assigned_to'] : $creator->id;
             $targetUser = $assignedToId === $creator->id ? $creator : User::find($assignedToId);
 
-            // Business rule: Regular employees cannot assign tasks to managers or administrators
-            if (! $creator->isAdmin() && ! $creator->isManager() && $targetUser && $assignedToId !== $creator->id) {
-                if ($targetUser->isManager() || $targetUser->isAdmin() || ((int) $creator->manager_id === (int) $targetUser->id)) {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
-                        'assigned_to' => 'Employees cannot assign tasks to managers or administrators.',
-                    ]);
-                }
+            if ($targetUser) {
+                $this->assertCanAssignTo($creator, $targetUser, 'assigned_to');
             }
 
             // Business rule: When Admin assigns task to EMP, it must be of Urgent priority
@@ -55,9 +50,17 @@ class TaskService
                 $priority = 'urgent';
             }
 
-            $resolvedDepartment = $creator->isAdmin()
-                ? (! empty($data['department']) ? strtolower((string) $data['department']) : ($targetUser?->department ?? $creator->department))
-                : ($creator->department ? strtolower((string) $creator->department) : ($targetUser?->department ? strtolower((string) $targetUser->department) : null));
+            if ($creator->isAdmin()) {
+                $resolvedDepartment = ! empty($data['department'])
+                    ? strtolower((string) $data['department'])
+                    : ($targetUser?->department ? strtolower((string) $targetUser->department) : ($creator->department ? strtolower((string) $creator->department) : null));
+            } elseif ($assignedToId !== $creator->id && $targetUser?->department) {
+                $resolvedDepartment = strtolower((string) $targetUser->department);
+            } else {
+                $resolvedDepartment = $creator->department
+                    ? strtolower((string) $creator->department)
+                    : ($targetUser?->department ? strtolower((string) $targetUser->department) : null);
+            }
 
             $task = Task::create([
                 'title' => $data['title'],
@@ -88,10 +91,19 @@ class TaskService
             // Create initial subtasks if supplied (supports plain strings or ['title' => ..., 'assigned_to' => ...])
             $subtaskItems = [];
             if (! empty($data['subtasks']) && is_array($data['subtasks'])) {
-                foreach ($data['subtasks'] as $item) {
+                foreach ($data['subtasks'] as $idx => $item) {
                     if (is_array($item)) {
                         $title = trim((string) ($item['title'] ?? ''));
                         $subAssignee = ! empty($item['assigned_to']) ? (int) $item['assigned_to'] : null;
+                        if ($subAssignee !== null) {
+                            $subTarget = User::find($subAssignee);
+                            if (! $subTarget) {
+                                throw \Illuminate\Validation\ValidationException::withMessages([
+                                    "subtasks.{$idx}.assigned_to" => 'Selected sub-task assignee is invalid.',
+                                ]);
+                            }
+                            $this->assertCanAssignTo($creator, $subTarget, "subtasks.{$idx}.assigned_to");
+                        }
                     } else {
                         $title = trim((string) $item);
                         $subAssignee = null;
@@ -159,14 +171,7 @@ class TaskService
                 return $task;
             }
 
-            // Business rule: Regular employees cannot delegate tasks to managers or administrators
-            if (! $delegator->isAdmin() && ! $delegator->isManager()) {
-                if ($newAssignee->isManager() || $newAssignee->isAdmin() || ((int) $delegator->manager_id === (int) $newAssignee->id)) {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
-                        'assigned_to' => 'Employees cannot delegate tasks to managers or administrators.',
-                    ]);
-                }
-            }
+            $this->assertCanAssignTo($delegator, $newAssignee, 'assigned_to');
 
             $oldAssignee = $task->assignee;
             $oldAssigneeName = $oldAssignee?->name ?? "User #{$task->assigned_to}";
@@ -316,13 +321,7 @@ class TaskService
             if (! empty($data['assigned_to']) && (int) $data['assigned_to'] !== (int) $task->assigned_to) {
                 $newAssignee = User::find($data['assigned_to']);
                 if ($newAssignee) {
-                    if (! $actor->isAdmin() && ! $actor->isManager()) {
-                        if ($newAssignee->isManager() || $newAssignee->isAdmin() || ((int) $actor->manager_id === (int) $newAssignee->id)) {
-                            throw \Illuminate\Validation\ValidationException::withMessages([
-                                'assigned_to' => 'Employees cannot assign tasks to managers or administrators.',
-                            ]);
-                        }
-                    }
+                    $this->assertCanAssignTo($actor, $newAssignee, 'assigned_to');
 
                     $task->assigned_to = $newAssignee->id;
                     if ($newAssignee->department) {
@@ -736,33 +735,90 @@ class TaskService
     }
 
     /**
+     * Enforce assignment hierarchy & department boundaries:
+     *   - Admin: can assign to any active internal user.
+     *   - Manager: can assign to any active non-admin internal user across ANY department.
+     *   - Employee: can assign ONLY to peers in their own department (plus self), never to managers or admins.
+     */
+    public function assertCanAssignTo(User $actor, User $target, string $field = 'assigned_to'): void
+    {
+        if (! $target->is_active || $target->hasRole(\App\Rbac\Rbac::CLIENT_REPORTING_ROLE)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                $field => 'Selected assignee is not an active internal team member.',
+            ]);
+        }
+
+        if ($actor->isAdmin()) {
+            return;
+        }
+
+        if ((int) $target->id === (int) $actor->id) {
+            return;
+        }
+
+        if ($actor->isManager()) {
+            if ($target->isAdmin()) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    $field => 'Managers cannot assign tasks to Administrators.',
+                ]);
+            }
+
+            return;
+        }
+
+        // Regular Employee rules: never managers/admins, and strictly within own department
+        if ($target->isManager() || $target->isAdmin() || ((int) $actor->manager_id === (int) $target->id)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                $field => 'Employees cannot assign tasks to managers or administrators.',
+            ]);
+        }
+
+        $actorDept = strtolower(trim((string) $actor->department));
+        $targetDept = strtolower(trim((string) $target->department));
+
+        if ($actorDept === '' || $targetDept === '' || $actorDept !== $targetDept) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                $field => 'Employees can only assign tasks to team members in their own department.',
+            ]);
+        }
+    }
+
+    /**
      * Fetch list of eligible employees for delegation, help requests, or collaboration.
+     *   - Admin & Manager: anyone across all departments (Managers see all non-admin staff).
+     *   - Employee: strictly peers inside their own department only (never managers/admins).
      */
     public function eligibleDelegates(User $user, ?Task $task = null): Collection
     {
-        $query = User::active()->orderBy('name', 'asc');
+        $query = User::active()
+            ->with('roles:id,name')
+            ->whereDoesntHave('roles', fn ($r) => $r->where('name', \App\Rbac\Rbac::CLIENT_REPORTING_ROLE))
+            ->orderBy('name', 'asc');
 
         if ($task && $task->assigned_to) {
             $query->where('id', '!=', $task->assigned_to);
         }
 
-        if (! $user->isAdmin()) {
-            $dept = $user->department;
+        if (! $user->isAdmin() && ! $user->isManager()) {
+            $dept = strtolower(trim((string) $user->department));
             $query->where(function ($q) use ($user, $dept) {
-                if ($dept) {
-                    $q->where('department', $dept);
+                if ($dept !== '') {
+                    $q->whereRaw('LOWER(TRIM(department)) = ?', [$dept]);
+                } else {
+                    $q->where('id', $user->id);
                 }
-                $q->orWhere('manager_id', $user->id)
-                  ->orWhere('id', $user->id);
             });
+        } elseif (! $user->isAdmin()) {
+            // Managers can assign across ANY department in the company (excluding Admins)
+            $query->whereDoesntHave('roles', fn ($r) => $r->where('name', \App\Rbac\Rbac::ADMIN_ROLE));
         }
 
         $candidates = $query->get();
 
-        // Business rule: Regular employees cannot assign or delegate tasks to managers or administrators
+        // Regular employees cannot assign or delegate tasks to managers or administrators
         if (! $user->isAdmin() && ! $user->isManager()) {
             $candidates = $candidates->filter(function (User $candidate) use ($user) {
-                if ($candidate->id === $user->id) {
+                if ((int) $candidate->id === (int) $user->id) {
                     return true;
                 }
 
