@@ -303,7 +303,8 @@ class Project extends Model
     /**
      * Scope projects visible to a given user based on role, department, client ownership, and project onboarding.
      * - Admins see all projects.
-     * - Sales users see projects linked to their visible clients (via Customer::forUser) plus any project they are onboarded on.
+     * - Sales Managers see all projects belonging to their Sales team (clients, converted leads, creators, or team members).
+     * - Sales Employees see only projects converted from them / belonging to their own clients or created/assigned to them.
      * - Non-sales Managers see projects in their department plus any project they are onboarded on.
      * - Non-sales Employees see only projects they are onboarded on (team member, creator, or task/sub-task participant).
      */
@@ -316,17 +317,40 @@ class Project extends Model
         $isManager = $user->isManager();
         $isSales = $user->isSales();
 
-        return $query->where(function ($q) use ($user, $isManager, $isSales) {
+        if ($isSales) {
+            $ownerIds = $isManager
+                ? array_map('intval', \App\Rbac\DataScope::teamIds($user))
+                : [(int) $user->id];
+
+            return $query->where(function ($q) use ($ownerIds, $user) {
+                $q->whereIn('created_by', $ownerIds)
+                  ->orWhereHas('customer', function ($cq) use ($ownerIds) {
+                      $cq->whereIn('customers.assigned_to', $ownerIds)
+                         ->orWhereIn('customers.created_by', $ownerIds)
+                         ->orWhereHas('convertedLeads', function ($lq) use ($ownerIds) {
+                             $lq->whereIn('leads.assigned_to', $ownerIds)
+                                ->orWhere(function ($lq2) use ($ownerIds) {
+                                    $lq2->whereNull('leads.assigned_to')
+                                        ->whereIn('leads.created_by', $ownerIds);
+                                });
+                         });
+                  })
+                  ->orWhereHas('members', fn ($mq) => $mq->whereIn('users.id', $ownerIds))
+                  ->orWhereHas('tasks', function ($tq) use ($ownerIds, $user) {
+                      $tq->whereIn('assigned_to', $ownerIds)
+                         ->orWhereIn('assigned_by', $ownerIds)
+                         ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
+                  });
+            });
+        }
+
+        return $query->where(function ($q) use ($user, $isManager) {
             if ($isManager && $user->department) {
                 $userDept = strtolower(trim((string) $user->department));
                 $q->whereRaw('LOWER(TRIM(department)) = ?', [$userDept])
                   ->orWhere('created_by', $user->id);
             } else {
                 $q->where('created_by', $user->id);
-            }
-
-            if ($isSales) {
-                $q->orWhereHas('customer', fn ($cq) => $cq->forUser($user));
             }
 
             $q->orWhereHas('members', fn ($mq) => $mq->where('users.id', $user->id))
@@ -347,14 +371,48 @@ class Project extends Model
             return true;
         }
 
-        if ($this->created_by && (int) $this->created_by === (int) $user->id) {
-            return true;
-        }
+        if ($user->isSales()) {
+            $ownerIds = $user->isManager()
+                ? array_map('intval', \App\Rbac\DataScope::teamIds($user))
+                : [(int) $user->id];
 
-        if ($user->isSales() && $this->customer_id) {
-            if (Customer::query()->forUser($user)->where('id', $this->customer_id)->exists()) {
+            if ($this->created_by && in_array((int) $this->created_by, $ownerIds, true)) {
                 return true;
             }
+
+            if ($this->customer_id) {
+                $matchesCustomer = Customer::query()
+                    ->where('id', $this->customer_id)
+                    ->where(function ($cq) use ($ownerIds) {
+                        $cq->whereIn('assigned_to', $ownerIds)
+                           ->orWhereIn('created_by', $ownerIds)
+                           ->orWhereHas('convertedLeads', function ($lq) use ($ownerIds) {
+                               $lq->whereIn('assigned_to', $ownerIds)
+                                  ->orWhere(function ($lq2) use ($ownerIds) {
+                                      $lq2->whereNull('assigned_to')
+                                          ->whereIn('created_by', $ownerIds);
+                                  });
+                           });
+                    })
+                    ->exists();
+                if ($matchesCustomer) {
+                    return true;
+                }
+            }
+
+            if ($this->members()->whereIn('users.id', $ownerIds)->exists()) {
+                return true;
+            }
+
+            return $this->tasks()->where(function ($q) use ($ownerIds, $user) {
+                $q->whereIn('assigned_to', $ownerIds)
+                  ->orWhereIn('assigned_by', $ownerIds)
+                  ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
+            })->exists();
+        }
+
+        if ($this->created_by && (int) $this->created_by === (int) $user->id) {
+            return true;
         }
 
         if ($user->isManager() && $this->department && $user->department) {
@@ -392,7 +450,20 @@ class Project extends Model
         }
 
         if ($user->isSales() && $user->isManager() && $this->customer_id) {
-            if (Customer::query()->forUser($user)->where('id', $this->customer_id)->exists()) {
+            $teamIds = array_map('intval', \App\Rbac\DataScope::teamIds($user));
+            if ($this->created_by && in_array((int) $this->created_by, $teamIds, true)) {
+                return true;
+            }
+
+            $matchesTeamCustomer = Customer::query()
+                ->where('id', $this->customer_id)
+                ->where(function ($cq) use ($teamIds) {
+                    $cq->whereIn('assigned_to', $teamIds)
+                       ->orWhereIn('created_by', $teamIds)
+                       ->orWhereHas('convertedLeads', fn ($lq) => $lq->whereIn('assigned_to', $teamIds)->orWhereIn('created_by', $teamIds));
+                })
+                ->exists();
+            if ($matchesTeamCustomer) {
                 return true;
             }
         }

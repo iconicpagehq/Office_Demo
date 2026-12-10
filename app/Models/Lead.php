@@ -428,7 +428,7 @@ class Lead extends Model
                         'phone' => $mobile,
                         'status' => 'active',
                         'created_by' => $actorId,
-                        'assigned_to' => $this->assigned_to,
+                        'assigned_to' => $this->assigned_to ?? $actorId,
                     ]);
                     $customerCreated = true;
 
