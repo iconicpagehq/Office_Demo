@@ -216,60 +216,6 @@ return [
                     'active' => ['leads.calendar'],
                 ],
 
-                [
-                    'label' => 'Lead Email',
-                    'icon' => 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
-                    'permission' => 'email_marketing.view',
-                    'active' => ['marketing.*'],
-                    'children' => [
-                        [
-                            'label' => 'Dashboard',
-                            'route' => 'marketing.dashboard',
-                            'permission' => 'email_marketing.view',
-                            'active' => ['marketing.dashboard'],
-                        ],
-                        [
-                            'label' => 'Campaigns',
-                            'route' => 'marketing.campaigns.index',
-                            // `create` and not `view`: a campaign is the object
-                            // that can mail a list on a schedule with nobody
-                            // watching it, and an empty page behind a sales
-                            // person's link is a door to nowhere. Reading the
-                            // list stays open to `view` for anyone who has it.
-                            'permission' => 'email_marketing.create',
-                            'active' => ['marketing.campaigns.*'],
-                        ],
-                        [
-                            'label' => 'Reports',
-                            'route' => 'marketing.reports.index',
-                            'permission' => 'email_marketing.reports',
-                            'active' => ['marketing.reports.*'],
-                        ],
-                        [
-                            'label' => 'Email Templates',
-                            'route' => 'marketing.templates.index',
-                            'permission' => 'email_marketing.view',
-                            'active' => ['marketing.templates.*'],
-                        ],
-                        [
-                            'label' => 'Do Not Mail List',
-                            'route' => 'marketing.suppressions.index',
-                            'permission' => 'email_marketing.suppressions.manage',
-                            'active' => ['marketing.suppressions.*'],
-                        ],
-                    ],
-                ],
-
-                [
-                    // A leaf into the SPA: no backend route exists for it, and
-                    // items with an explicit url skip route resolution entirely.
-                    'label' => 'WhatsApp',
-                    'icon' => 'M12 2a10 10 0 00-8.6 15L2 22l5.1-1.3A10 10 0 1012 2zm5.3 14.3c-.2.6-1.5 1.2-2 1.2-.5.1-1.2.1-1.9-.1-.4-.1-1-.3-1.8-.6-3.2-1.4-5.2-4.6-5.4-4.8-.1-.2-1.2-1.6-1.2-3.1s.8-2.2 1-2.5c.2-.3.5-.4.7-.4h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.4.5c-.1.2-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.4 2.4 1.5.3.2.5.1.6-.1l.7-.8c.2-.3.4-.2.6-.1l2 .9c.3.1.4.2.5.3.1.2.1.7-.2 1.4z',
-                    'url' => '/whatsapp',
-                    'permission' => 'whatsapp.view',
-                    'active' => [],
-                ],
-
             ],
         ],
 
