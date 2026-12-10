@@ -128,7 +128,6 @@ class CustomerController extends BaseApiController
 
                 $totalWorkAllTime += $deal;
                 $totalPaidAllTime += $paid;
-                $totalPendingAllTime += $pending;
 
                 $workDate = $project->start_date ?? $project->created_at;
                 if ($periodStart === null || ($workDate && $workDate->gte($periodStart))) {
@@ -152,9 +151,10 @@ class CustomerController extends BaseApiController
             }
 
             // Include direct/retainer payments recorded on the customer without a linked project
+            $directPaid = 0.0;
             foreach ($customer->payments->whereNull('project_id') as $payment) {
                 $pAmount = round((float) ($payment->amount ?? 0), 2);
-                $clientPaid += $pAmount;
+                $directPaid += $pAmount;
                 $totalPaidAllTime += $pAmount;
                 $pDate = $payment->payment_date ?? $payment->created_at;
                 if ($periodStart === null || ($pDate && $pDate->gte($periodStart))) {
@@ -165,9 +165,17 @@ class CustomerController extends BaseApiController
                 }
             }
 
-            $paymentPercent = $clientValue > 0
-                ? (int) min(100, round(($clientPaid / $clientValue) * 100))
-                : ($clientPaid > 0 ? 100 : 0);
+            $paymentStats = $this->computeClientPaymentStats(
+                $clientValue,
+                $clientPaid,
+                $clientPending,
+                $directPaid,
+                (float) ($customer->monthly_mrr ?? 0)
+            );
+            $clientPaid = $paymentStats['booked'];
+            $clientPending = $paymentStats['pending'];
+            $paymentPercent = $paymentStats['percent'];
+            $totalPendingAllTime += $clientPending;
 
             $primaryContact = $customer->contacts->firstWhere('is_primary', true)
                 ?? $customer->contacts->first();
@@ -344,8 +352,9 @@ class CustomerController extends BaseApiController
         $projectsPayload = [];
         $paymentBook = [];
         $totalValue = 0.0;
-        $totalPaid = 0.0;
-        $totalPending = 0.0;
+        $projectPaid = 0.0;
+        $projectPending = 0.0;
+        $directPaid = 0.0;
         $runningProjects = 0;
 
         foreach ($customer->projects as $project) {
@@ -364,8 +373,8 @@ class CustomerController extends BaseApiController
             $payPct = $project->paymentPercent();
 
             $totalValue += $deal;
-            $totalPaid += $paid;
-            $totalPending += $pending;
+            $projectPaid += $paid;
+            $projectPending += $pending;
 
             $totalTasks = $project->tasks->count();
             $completedTasks = $project->tasks->where('status', 'completed')->count();
@@ -420,7 +429,7 @@ class CustomerController extends BaseApiController
         // Direct customer payments (no linked project, e.g. monthly MRR / retainer)
         foreach ($customer->payments->whereNull('project_id') as $payment) {
             $amt = round((float) $payment->amount, 2);
-            $totalPaid += $amt;
+            $directPaid += $amt;
             $paymentBook[] = [
                 'id' => $payment->id,
                 'project_id' => null,
@@ -487,9 +496,16 @@ class CustomerController extends BaseApiController
         $timeline = array_slice($timeline, 0, 20);
 
         $invoices = $customer->invoices()->latest()->take(6)->get();
-        $paymentPercent = $totalValue > 0
-            ? (int) min(100, round(($totalPaid / $totalValue) * 100))
-            : ($totalPaid > 0 ? 100 : 0);
+        $paymentStats = $this->computeClientPaymentStats(
+            $totalValue,
+            $projectPaid,
+            $projectPending,
+            $directPaid,
+            (float) ($customer->monthly_mrr ?? 0)
+        );
+        $totalPaid = $paymentStats['booked'];
+        $totalPending = $paymentStats['pending'];
+        $paymentPercent = $paymentStats['percent'];
 
         $departments = Department::where('is_active', true)->orderBy('name')->pluck('name');
         $employees = User::active()
@@ -827,5 +843,38 @@ class CustomerController extends BaseApiController
             || $user->can('customers.edit')
             || $user->can('invoices.create')
             || $user->can('invoices.edit');
+    }
+
+    /**
+     * Compute booked, pending, and completion % for a client combining project deals and MRR retainers.
+     *
+     * @return array{booked: float, pending: float, percent: int}
+     */
+    private function computeClientPaymentStats(
+        float $projectDealValue,
+        float $projectPaid,
+        float $projectPending,
+        float $directPaid,
+        float $monthlyMrr
+    ): array {
+        $totalPaid = round($projectPaid + $directPaid, 2);
+        $mrr = round(max(0.0, $monthlyMrr), 2);
+
+        $includeMrrTarget = $mrr > 0 && ($projectDealValue <= 0 || $directPaid > 0);
+        $retainerTarget = $includeMrrTarget ? $mrr : 0.0;
+        $retainerPending = $includeMrrTarget ? round(max(0.0, $mrr - $directPaid), 2) : 0.0;
+
+        $effectiveTarget = round($projectDealValue + $retainerTarget, 2);
+        $effectivePending = round($projectPending + $retainerPending, 2);
+
+        $percent = $effectiveTarget > 0
+            ? (int) min(100, round(($totalPaid / $effectiveTarget) * 100))
+            : 0;
+
+        return [
+            'booked' => $totalPaid,
+            'pending' => $effectivePending,
+            'percent' => $percent,
+        ];
     }
 }
