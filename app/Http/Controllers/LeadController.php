@@ -327,6 +327,48 @@ class LeadController extends Controller
                 abort(403, 'You do not have permission to convert leads to customers.');
             }
 
+            if ($request->boolean('push_to_client') || $request->filled('project_name')) {
+                $pushData = $request->validate([
+                    'client_mode' => 'required|in:new,existing',
+                    'existing_customer_id' => 'required_if:client_mode,existing|nullable|integer|exists:customers,id',
+                    'client_name' => 'required_if:client_mode,new|nullable|string|max:255',
+                    'contact_person' => 'nullable|string|max:255',
+                    'mobile' => 'nullable|string|max:60',
+                    'email' => 'nullable|email|max:255',
+                    'project_name' => 'required|string|max:150',
+                    'project_description' => 'required|string|max:5000',
+                    'deal_value' => 'required|numeric|min:0|max:999999999',
+                    'payment_booked_now' => 'nullable|numeric|min:0|max:999999999',
+                    'start_date' => 'nullable|date',
+                    'delivery_date' => 'nullable|date',
+                    'project_lead_id' => 'nullable|integer|exists:users,id',
+                    'team_member_ids' => 'nullable|array',
+                    'team_member_ids.*' => 'integer|exists:users,id',
+                ]);
+
+                $result = $lead->pushToClientAndProject($user->id, $pushData, $nextStatus);
+                $customerId = $result['customer']->id;
+                $projectId = $result['project']->id;
+                $customerCreated = $result['customer_created'];
+                $message = $customerCreated
+                    ? 'Client and project created!'
+                    : 'Linked to existing client and project created!';
+
+                if ($request->ajax() || $request->wantsJson()) {
+                    return response()->json([
+                        'success' => true,
+                        'message' => $message,
+                        'status' => $nextStatus,
+                        'customer_id' => $customerId,
+                        'project_id' => $projectId,
+                        'customer_created' => $customerCreated,
+                        'lead' => $lead->fresh(),
+                    ]);
+                }
+
+                return back()->with('success', $message);
+            }
+
             $conversion = $lead->convertOrLinkCustomer($user->id, $nextStatus);
             $customerId = $conversion['customer']->id;
             $customerCreated = $conversion['created'];

@@ -100,6 +100,31 @@ class LeadController extends BaseApiController
     }
 
     /**
+     * Options for the "Push to client" modal (existing active clients + assignable project staff).
+     */
+    public function pushOptions(Request $request)
+    {
+        $this->authorize('viewAny', Lead::class);
+        $user = $request->user();
+
+        $customers = Customer::query()
+            ->forUser($user)
+            ->where('status', 'active')
+            ->orderByRaw('COALESCE(NULLIF(company, ""), name)')
+            ->get(['id', 'name', 'company', 'email', 'phone']);
+
+        $staff = \App\Models\User::active()
+            ->whereDoesntHave('roles', fn ($r) => $r->where('name', \App\Rbac\Rbac::CLIENT_REPORTING_ROLE))
+            ->orderBy('name')
+            ->get(['id', 'name', 'department', 'designation']);
+
+        return $this->sendResponse([
+            'customers' => $customers,
+            'staff' => $staff,
+        ], 'Push options loaded.');
+    }
+
+    /**
      * Return all lead IDs matching the current filters/sheet/scope across every page.
      */
     public function ids(Request $request, \App\Services\MarketingAudienceResolver $resolver)
@@ -358,6 +383,37 @@ class LeadController extends BaseApiController
 
         if ($lead->isConverted()) {
             return $this->sendError('Lead is already converted to a customer.', [], 400);
+        }
+
+        if ($request->boolean('push_to_client') || $request->filled('project_name')) {
+            $pushData = $request->validate([
+                'client_mode' => 'required|in:new,existing',
+                'existing_customer_id' => 'required_if:client_mode,existing|nullable|integer|exists:customers,id',
+                'client_name' => 'required_if:client_mode,new|nullable|string|max:255',
+                'contact_person' => 'nullable|string|max:255',
+                'mobile' => 'nullable|string|max:60',
+                'email' => 'nullable|email|max:255',
+                'project_name' => 'required|string|max:150',
+                'project_description' => 'required|string|max:5000',
+                'deal_value' => 'required|numeric|min:0|max:999999999',
+                'payment_booked_now' => 'nullable|numeric|min:0|max:999999999',
+                'start_date' => 'nullable|date',
+                'delivery_date' => 'nullable|date',
+                'project_lead_id' => 'nullable|integer|exists:users,id',
+                'team_member_ids' => 'nullable|array',
+                'team_member_ids.*' => 'integer|exists:users,id',
+            ]);
+
+            $result = $lead->pushToClientAndProject($user->id, $pushData, 'converted');
+
+            return $this->sendResponse([
+                'lead' => new LeadResource($lead->fresh()),
+                'customer_id' => $result['customer']->id,
+                'project_id' => $result['project']->id,
+                'customer_created' => $result['customer_created'],
+            ], $result['customer_created']
+                ? 'Client and project created!'
+                : 'Linked to existing client and project created!');
         }
 
         $conversion = $lead->convertOrLinkCustomer($user->id, 'converted');

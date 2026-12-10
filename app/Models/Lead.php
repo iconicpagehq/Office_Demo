@@ -393,6 +393,147 @@ class Lead extends Model
     }
 
     /**
+     * Full "Push to client" workflow when marking a Lead as Won or Converting:
+     * creates/links a Customer, creates a Project with Deal Value + Team Onboarding,
+     * optionally books an upfront payment, and updates the Lead status.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array{customer: Customer, customer_created: bool, project: Project}
+     */
+    public function pushToClientAndProject(int $actorId, array $input, string $targetStatus = 'won'): array
+    {
+        return DB::transaction(function () use ($actorId, $input, $targetStatus) {
+            $clientMode = ($input['client_mode'] ?? 'new') === 'existing' ? 'existing' : 'new';
+            $customerCreated = false;
+
+            if ($clientMode === 'existing' && ! empty($input['existing_customer_id'])) {
+                $customer = Customer::findOrFail((int) $input['existing_customer_id']);
+            } else {
+                $clientName = trim((string) ($input['client_name'] ?? '')) ?: $this->name;
+                $contactPerson = trim((string) ($input['contact_person'] ?? ''));
+                $mobile = trim((string) ($input['mobile'] ?? '')) ?: ($this->phone ?: null);
+                $email = trim((string) ($input['email'] ?? '')) ?: (string) ($this->email ?? '');
+
+                $existingByEmail = $email !== ''
+                    ? Customer::query()->whereRaw('LOWER(TRIM(email)) = ?', [strtolower($email)])->first()
+                    : null;
+
+                if ($existingByEmail) {
+                    $customer = $existingByEmail;
+                } else {
+                    $customer = Customer::create([
+                        'name' => $contactPerson !== '' ? $contactPerson : $clientName,
+                        'company' => $clientName,
+                        'email' => $email,
+                        'phone' => $mobile,
+                        'status' => 'active',
+                        'created_by' => $actorId,
+                        'assigned_to' => $this->assigned_to,
+                    ]);
+                    $customerCreated = true;
+
+                    if ($contactPerson !== '') {
+                        CustomerContact::create([
+                            'customer_id' => $customer->id,
+                            'name' => $contactPerson,
+                            'phone' => $mobile,
+                            'email' => $email !== '' ? $email : null,
+                            'is_primary' => true,
+                        ]);
+                    }
+                }
+            }
+
+            $leadUserId = ! empty($input['project_lead_id']) ? (int) $input['project_lead_id'] : null;
+            $teamMemberIds = array_values(array_unique(array_filter(
+                array_map('intval', (array) ($input['team_member_ids'] ?? []))
+            )));
+
+            $department = null;
+            if ($leadUserId) {
+                $department = User::where('id', $leadUserId)->value('department');
+            }
+            if (! $department && ! empty($teamMemberIds)) {
+                $department = User::whereIn('id', $teamMemberIds)->whereNotNull('department')->value('department');
+            }
+
+            $dealValue = round(max(0, (float) ($input['deal_value'] ?? 0)), 2);
+            $bookedNow = round(max(0, (float) ($input['payment_booked_now'] ?? 0)), 2);
+            $startDate = ! empty($input['start_date']) ? $input['start_date'] : now()->toDateString();
+
+            $project = Project::create([
+                'title' => trim((string) ($input['project_name'] ?? '')) ?: ($customer->company ?: $customer->name),
+                'description' => trim((string) ($input['project_description'] ?? '')) ?: null,
+                'customer_id' => $customer->id,
+                'client_name' => $customer->company ?: $customer->name,
+                'department' => $department,
+                'start_date' => $startDate,
+                'due_date' => ! empty($input['delivery_date']) ? $input['delivery_date'] : null,
+                'deal_value' => $dealValue,
+                'status' => 'active',
+                'color' => 'indigo',
+                'created_by' => $actorId,
+            ]);
+
+            $memberSync = [];
+            foreach ($teamMemberIds as $uid) {
+                $memberSync[$uid] = ['role' => 'member'];
+            }
+            if ($leadUserId) {
+                $memberSync[$leadUserId] = ['role' => 'lead'];
+            }
+            if ($memberSync !== []) {
+                $project->members()->sync($memberSync);
+            }
+
+            if ($bookedNow > 0) {
+                ProjectPayment::create([
+                    'project_id' => $project->id,
+                    'customer_id' => $customer->id,
+                    'amount' => $bookedNow,
+                    'payment_date' => $startDate,
+                    'payment_type' => 'upfront',
+                    'label' => 'Booked on deal win',
+                    'payment_method' => 'bank_transfer',
+                    'recorded_by' => $actorId,
+                ]);
+                $project->syncCompletionState();
+            }
+
+            $this->update(['converted_to_customer_id' => $customer->id]);
+
+            $clientLabel = $customer->company ?: $customer->name;
+            $note = "Pushed to client: {$clientLabel} · Project: {$project->title}";
+            if ($this->status !== $targetStatus) {
+                $this->recordStatusChange($targetStatus, $actorId, $note);
+            }
+
+            LeadActivity::create([
+                'lead_id' => $this->id,
+                'user_id' => $actorId,
+                'activity_type' => 'converted',
+                'description' => $note,
+                'old_value' => null,
+                'new_value' => "Customer #{$customer->id} / Project #{$project->id}",
+            ]);
+
+            CustomerActivity::create([
+                'customer_id' => $customer->id,
+                'user_id' => $actorId,
+                'action' => 'deal_pushed',
+                'title' => 'Deal won & project created',
+                'description' => "{$project->title} (Deal ₹" . number_format($dealValue) . ($bookedNow > 0 ? ' · Booked ₹' . number_format($bookedNow) : '') . ')',
+            ]);
+
+            return [
+                'customer' => $customer,
+                'customer_created' => $customerCreated,
+                'project' => $project,
+            ];
+        });
+    }
+
+    /**
      * Auto-update status based on activities
      */
     public function autoUpdateStatus(?int $userId = null): void

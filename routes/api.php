@@ -67,6 +67,8 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
 
     Route::get('leads/ids', [\App\Http\Controllers\Api\LeadController::class, 'ids'])
         ->middleware('permission:leads.view');
+    Route::get('leads/push-options', [\App\Http\Controllers\Api\LeadController::class, 'pushOptions'])
+        ->middleware('permission:leads.view');
     Route::get('leads/trash/list', [\App\Http\Controllers\Api\LeadController::class, 'trash'])
         ->middleware('permission:leads.view');
     Route::post('leads/{id}/restore', [\App\Http\Controllers\Api\LeadController::class, 'restore'])
