@@ -219,6 +219,10 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
         ->whereNumber('customer')->whereNumber('contact')->middleware('permission:customers.edit');
     Route::delete('customers/{customer}/contacts/{contact}', [\App\Http\Controllers\Api\CustomerController::class, 'destroyContact'])
         ->whereNumber('customer')->whereNumber('contact')->middleware('permission:customers.edit');
+    Route::post('customers/{customer}/payments', [\App\Http\Controllers\Api\CustomerController::class, 'storePayment'])
+        ->whereNumber('customer')->middleware('permission:customers.view');
+    Route::delete('customers/{customer}/payments/{payment}', [\App\Http\Controllers\Api\CustomerController::class, 'destroyPayment'])
+        ->whereNumber('customer')->whereNumber('payment')->middleware('permission:customers.view');
 
     // ---- Invoices -----------------------------------------------------------
     Route::get('invoices', [\App\Http\Controllers\InvoiceController::class, 'index'])

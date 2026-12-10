@@ -9,6 +9,7 @@ class ProjectPayment extends Model
 {
     protected $fillable = [
         'project_id',
+        'customer_id',
         'amount',
         'payment_date',
         'payment_type',
@@ -26,6 +27,11 @@ class ProjectPayment extends Model
     public function project(): BelongsTo
     {
         return $this->belongsTo(Project::class);
+    }
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
     }
 
     public function recorder(): BelongsTo

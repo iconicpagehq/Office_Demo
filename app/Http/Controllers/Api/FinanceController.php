@@ -8,6 +8,7 @@ use App\Models\FinanceMonthlyEntry;
 use App\Models\Invoice;
 use App\Models\Payroll;
 use App\Models\Project;
+use App\Models\ProjectPayment;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
@@ -223,6 +224,62 @@ class FinanceController extends BaseApiController
             $clientMap[$cKey]['total_work'] += $deal;
             $clientMap[$cKey]['booked'] += $projPaid;
             $clientMap[$cKey]['projects_count']++;
+        }
+
+        // 3b. Direct Customer / Retainer Payments (no linked project)
+        $directPayments = ProjectPayment::query()
+            ->whereNull('project_id')
+            ->whereNotNull('customer_id')
+            ->with('customer:id,name,company')
+            ->get();
+
+        foreach ($directPayments as $payment) {
+            $amt = round((float) ($payment->amount ?? 0), 2);
+            $totalPaymentAllTime += $amt;
+            $pDate = $payment->payment_date ?? $payment->created_at;
+            $clientDisplayName = $payment->customer?->company
+                ?: $payment->customer?->name
+                ?: 'Client #'.$payment->customer_id;
+
+            if ($pDate) {
+                if ($this->inRange($pDate, $rangeStart, $rangeEnd)) {
+                    $paymentBookedPeriod += $amt;
+                    $ledger[] = [
+                        'id' => 'cp-'.$payment->id,
+                        'type' => 'in',
+                        'date' => $pDate->toDateString(),
+                        'date_label' => $pDate->format('d M Y'),
+                        'title' => $payment->label ?: ('Customer payment · '.ucfirst(str_replace('_', ' ', (string) $payment->payment_type))),
+                        'counterparty' => $clientDisplayName,
+                        'category' => 'Client Payment',
+                        'method' => $payment->payment_method ?: 'Bank / UPI',
+                        'amount' => $amt,
+                        'href' => '/customers/'.$payment->customer_id,
+                    ];
+                }
+                $pKey = $pDate->format('Y-m');
+                if (isset($projectBuckets[$pKey])) {
+                    $projectBuckets[$pKey]['payment_booked'] += $amt;
+                }
+                if (isset($cashflowBuckets[$pKey])) {
+                    $cashflowBuckets[$pKey]['inflow'] += $amt;
+                }
+            }
+
+            $cKey = 'c-'.$payment->customer_id;
+            if (! isset($clientMap[$cKey])) {
+                $clientMap[$cKey] = [
+                    'customer_id' => $payment->customer_id,
+                    'name' => $clientDisplayName,
+                    'contact_name' => $payment->customer?->name,
+                    'total_work' => 0.0,
+                    'booked' => 0.0,
+                    'projects_count' => 0,
+                    'invoices_count' => 0,
+                    'href' => '/customers/'.$payment->customer_id,
+                ];
+            }
+            $clientMap[$cKey]['booked'] += $amt;
         }
 
         // 4. Invoices + Invoice Payments (exclude invoices whose project already tracks deal_value/project_payments)

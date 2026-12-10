@@ -45,6 +45,7 @@ class CustomerController extends BaseApiController
                 'creator:id,name',
                 'assignedPerson:id,name,avatar,designation',
                 'contacts',
+                'payments' => fn ($q) => $q->whereNull('project_id'),
                 'projects' => fn ($q) => $q->with('payments'),
             ])
             ->applyDataScope($user, 'customers');
@@ -147,6 +148,20 @@ class CustomerController extends BaseApiController
                     if ($pDate && $pDate->year === $year) {
                         $monthlyBuckets[$pDate->month]['payment_booked'] += $pAmount;
                     }
+                }
+            }
+
+            // Include direct/retainer payments recorded on the customer without a linked project
+            foreach ($customer->payments->whereNull('project_id') as $payment) {
+                $pAmount = round((float) ($payment->amount ?? 0), 2);
+                $clientPaid += $pAmount;
+                $totalPaidAllTime += $pAmount;
+                $pDate = $payment->payment_date ?? $payment->created_at;
+                if ($periodStart === null || ($pDate && $pDate->gte($periodStart))) {
+                    $paymentBookedPeriod += $pAmount;
+                }
+                if ($pDate && $pDate->year === $year) {
+                    $monthlyBuckets[$pDate->month]['payment_booked'] += $pAmount;
                 }
             }
 
@@ -317,6 +332,7 @@ class CustomerController extends BaseApiController
             'assignedPerson:id,name,avatar,designation',
             'contacts',
             'activities.actor:id,name',
+            'payments' => fn ($q) => $q->whereNull('project_id')->with('recorder:id,name'),
             'projects' => fn ($q) => $q->with([
                 'members:id,name,avatar',
                 'tasks:id,project_id,status,assigned_to',
@@ -394,10 +410,30 @@ class CustomerController extends BaseApiController
                     'payment_type' => $payment->payment_type,
                     'label' => $payment->label,
                     'payment_method' => $payment->payment_method,
+                    'notes' => $payment->notes,
                     'recorded_by' => $payment->recorder?->name,
                     'sort_ts' => $payment->payment_date?->timestamp ?? $payment->created_at?->timestamp ?? 0,
                 ];
             }
+        }
+
+        // Direct customer payments (no linked project, e.g. monthly MRR / retainer)
+        foreach ($customer->payments->whereNull('project_id') as $payment) {
+            $amt = round((float) $payment->amount, 2);
+            $totalPaid += $amt;
+            $paymentBook[] = [
+                'id' => $payment->id,
+                'project_id' => null,
+                'project_title' => 'Direct / Retainer',
+                'amount' => $amt,
+                'payment_date' => optional($payment->payment_date)->toDateString(),
+                'payment_type' => $payment->payment_type,
+                'label' => $payment->label,
+                'payment_method' => $payment->payment_method,
+                'notes' => $payment->notes,
+                'recorded_by' => $payment->recorder?->name,
+                'sort_ts' => $payment->payment_date?->timestamp ?? $payment->created_at?->timestamp ?? 0,
+            ];
         }
 
         usort($paymentBook, fn ($a, $b) => ($b['sort_ts'] <=> $a['sort_ts']) ?: ($b['id'] <=> $a['id']));
@@ -497,6 +533,7 @@ class CustomerController extends BaseApiController
                 'edit' => $user->can('customers.edit'),
                 'delete' => $user->can('customers.delete'),
                 'create_project' => $user->can('create', Task::class) || $user->isAdmin(),
+                'book_payment' => $this->canBookPayment($user),
             ],
             'metrics' => [
                 'total_invoiced' => (float) $customer->invoices()->sum('total_amount'),
@@ -670,5 +707,125 @@ class CustomerController extends BaseApiController
         }
 
         return $this->sendResponse([], 'Customer deleted successfully.');
+    }
+
+    /**
+     * Mark an amount as paid / book a payment directly on a Customer (either linked to a project or direct/retainer).
+     */
+    public function storePayment(Request $request, Customer $customer)
+    {
+        $this->authorize('view', $customer);
+        $user = $request->user();
+
+        if (! $this->canBookPayment($user)) {
+            abort(403, 'You do not have permission to mark payments as paid.');
+        }
+
+        $validated = $request->validate([
+            'project_id' => 'nullable|integer|exists:projects,id',
+            'amount' => 'required|numeric|min:1|max:999999999',
+            'payment_date' => 'required|date',
+            'payment_type' => 'required|in:upfront,milestone,final,partial,retainer,other',
+            'label' => 'nullable|string|max:150',
+            'payment_method' => 'nullable|in:bank_transfer,upi,card,cash,cheque,other',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $project = null;
+        if (! empty($validated['project_id'])) {
+            $project = Project::where('id', (int) $validated['project_id'])
+                ->where('customer_id', $customer->id)
+                ->first();
+            if (! $project) {
+                return $this->sendError('Selected project does not belong to this client.', [
+                    'project_id' => ['Select a valid project for this client.'],
+                ], 422);
+            }
+        }
+
+        $payment = ProjectPayment::create([
+            'project_id' => $project?->id,
+            'customer_id' => $customer->id,
+            'amount' => $validated['amount'],
+            'payment_date' => $validated['payment_date'],
+            'payment_type' => $validated['payment_type'],
+            'label' => $validated['label'] ?? null,
+            'payment_method' => $validated['payment_method'] ?? 'bank_transfer',
+            'notes' => $validated['notes'] ?? null,
+            'recorded_by' => $user->id,
+        ]);
+
+        if ($project) {
+            $project->unsetRelation('payments');
+            $project->syncCompletionState();
+        }
+
+        $descTarget = $project ? $project->title : 'Direct / Retainer';
+        CustomerActivity::create([
+            'customer_id' => $customer->id,
+            'user_id' => $user->id,
+            'action' => 'payment_booked',
+            'title' => 'Payment marked as paid',
+            'description' => '₹' . number_format((float) $payment->amount) . " · {$descTarget}" . ($payment->label ? " ({$payment->label})" : ''),
+        ]);
+
+        return $this->sendResponse([
+            'payment' => [
+                'id' => $payment->id,
+                'project_id' => $payment->project_id,
+                'customer_id' => $payment->customer_id,
+                'amount' => round((float) $payment->amount, 2),
+                'payment_date' => optional($payment->payment_date)->toDateString(),
+                'payment_type' => $payment->payment_type,
+                'label' => $payment->label,
+                'payment_method' => $payment->payment_method,
+            ],
+        ], 'Payment marked as paid successfully.', 201);
+    }
+
+    /**
+     * Remove a recorded payment from a Customer.
+     */
+    public function destroyPayment(Request $request, Customer $customer, ProjectPayment $payment)
+    {
+        $this->authorize('view', $customer);
+        $user = $request->user();
+
+        if (! $this->canBookPayment($user)) {
+            abort(403, 'You do not have permission to remove payments.');
+        }
+
+        $belongsToCustomer = (int) $payment->customer_id === (int) $customer->id
+            || ($payment->project && (int) $payment->project->customer_id === (int) $customer->id);
+        if (! $belongsToCustomer) {
+            abort(404);
+        }
+
+        $project = $payment->project;
+        $amount = (float) $payment->amount;
+        $payment->delete();
+
+        if ($project) {
+            $project->unsetRelation('payments');
+            $project->syncCompletionState();
+        }
+
+        CustomerActivity::create([
+            'customer_id' => $customer->id,
+            'user_id' => $user->id,
+            'action' => 'payment_removed',
+            'title' => 'Payment removed',
+            'description' => '₹' . number_format($amount) . ' payment entry removed.',
+        ]);
+
+        return $this->sendResponse([], 'Payment entry removed.');
+    }
+
+    private function canBookPayment(User $user): bool
+    {
+        return $user->isAdmin()
+            || $user->can('customers.edit')
+            || $user->can('invoices.create')
+            || $user->can('invoices.edit');
     }
 }

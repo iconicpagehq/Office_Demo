@@ -901,13 +901,14 @@ class ProjectController extends Controller
         $validated = $request->validate([
             'amount' => 'required|numeric|min:1|max:999999999',
             'payment_date' => 'required|date',
-            'payment_type' => 'required|in:upfront,milestone,final,partial,other',
+            'payment_type' => 'required|in:upfront,milestone,final,partial,retainer,other',
             'label' => 'nullable|string|max:150',
             'payment_method' => 'nullable|in:bank_transfer,upi,card,cash,cheque,other',
             'notes' => 'nullable|string|max:1000',
         ]);
 
         $payment = $project->payments()->create([
+            'customer_id' => $project->customer_id,
             'amount' => $validated['amount'],
             'payment_date' => $validated['payment_date'],
             'payment_type' => $validated['payment_type'],

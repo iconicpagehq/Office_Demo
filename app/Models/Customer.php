@@ -118,6 +118,11 @@ class Customer extends Model
         return $this->hasMany(Project::class);
     }
 
+    public function payments(): HasMany
+    {
+        return $this->hasMany(ProjectPayment::class)->orderByDesc('payment_date')->orderByDesc('id');
+    }
+
     public function contacts(): HasMany
     {
         return $this->hasMany(CustomerContact::class)->orderByDesc('is_primary')->orderBy('id');

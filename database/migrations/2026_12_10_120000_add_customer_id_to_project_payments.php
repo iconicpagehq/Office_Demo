@@ -1,0 +1,57 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        if (! Schema::hasTable('project_payments')) {
+            return;
+        }
+
+        Schema::table('project_payments', function (Blueprint $table) {
+            $table->dropForeign(['project_id']);
+        });
+
+        Schema::table('project_payments', function (Blueprint $table) {
+            $table->unsignedBigInteger('project_id')->nullable()->change();
+            $table->foreign('project_id')->references('id')->on('projects')->nullOnDelete();
+
+            if (! Schema::hasColumn('project_payments', 'customer_id')) {
+                $table->foreignId('customer_id')
+                    ->nullable()
+                    ->after('project_id')
+                    ->constrained('customers')
+                    ->cascadeOnDelete();
+                $table->index(['customer_id', 'payment_date']);
+            }
+        });
+
+        // Backfill customer_id for existing project payments linked to a customer project
+        DB::statement('
+            UPDATE project_payments pp
+            INNER JOIN projects p ON p.id = pp.project_id
+            SET pp.customer_id = p.customer_id
+            WHERE pp.customer_id IS NULL AND p.customer_id IS NOT NULL
+        ');
+    }
+
+    public function down(): void
+    {
+        if (! Schema::hasTable('project_payments')) {
+            return;
+        }
+
+        if (Schema::hasColumn('project_payments', 'customer_id')) {
+            Schema::table('project_payments', function (Blueprint $table) {
+                $table->dropForeign(['customer_id']);
+                $table->dropIndex(['customer_id', 'payment_date']);
+                $table->dropColumn('customer_id');
+            });
+        }
+    }
+};
