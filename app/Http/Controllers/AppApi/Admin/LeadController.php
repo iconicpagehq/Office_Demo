@@ -231,30 +231,15 @@ class LeadController extends BaseApiController
             return $this->sendError('This lead has already been converted.', [], 400);
         }
 
-        $customer = DB::transaction(function () use ($request, $lead) {
-            $customer = Customer::create([
-                'name' => $lead->name,
-                'email' => $lead->email,
-                'phone' => $lead->phone,
-                'company' => $lead->company,
-                'status' => 'active',
-                'created_by' => $request->user()->id,
-            ]);
-
-            $lead->update([
-                'status' => 'converted',
-                'converted_to_customer_id' => $customer->id,
-            ]);
-
-            return $customer;
-        });
-
-        $this->logActivity($lead, $request->user()->id, 'converted', "Converted to customer #{$customer->id}");
+        $conversion = $lead->convertOrLinkCustomer($request->user()->id, 'converted');
+        $customer = $conversion['customer'];
 
         return $this->sendResponse([
             'lead' => $this->leadPayload($lead->fresh()),
             'customer' => $this->customerPayload($customer),
-        ], 'Lead converted to a customer.');
+        ], $conversion['created']
+            ? 'Lead converted to a customer.'
+            : 'Lead linked to an existing customer.');
     }
 
     private function ensureVisible(Request $request, Lead $lead): void

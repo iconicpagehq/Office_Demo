@@ -206,14 +206,28 @@ class LeadController extends BaseApiController
         }
 
         $changes = [];
+        $nextStatus = $data['status'] ?? null;
+        $shouldAutoConvert = $nextStatus !== null
+            && in_array($nextStatus, ['won', 'converted'], true)
+            && ! $lead->isConverted();
 
-        if (isset($data['status']) && $data['status'] !== $lead->status) {
-            $changes['status'] = ['old' => $lead->status, 'new' => $data['status']];
+        if ($shouldAutoConvert && ! $user->can('convert', $lead)) {
+            return $this->sendError('You do not have permission to convert leads to customers.', [], 403);
+        }
+
+        if ($nextStatus !== null && $nextStatus !== $lead->status && ! $shouldAutoConvert) {
+            $changes['status'] = ['old' => $lead->status, 'new' => $nextStatus];
+        }
+
+        if ($shouldAutoConvert) {
+            unset($data['status']);
         }
 
         $lead->update($data);
 
-        if (isset($changes['status'])) {
+        if ($shouldAutoConvert) {
+            $lead->convertOrLinkCustomer($user->id, $nextStatus);
+        } elseif (isset($changes['status'])) {
             $change = $changes['status'];
             $this->logActivity(
                 $lead,
@@ -224,11 +238,11 @@ class LeadController extends BaseApiController
             );
         }
 
-        if (empty($changes)) {
+        if (empty($changes) && ! $shouldAutoConvert) {
             $this->logActivity($lead, 'updated', 'Lead information updated');
         }
 
-        return $this->sendResponse(new LeadResource($lead), 'Lead updated successfully.');
+        return $this->sendResponse(new LeadResource($lead->fresh()), 'Lead updated successfully.');
     }
 
     /**
@@ -346,37 +360,16 @@ class LeadController extends BaseApiController
             return $this->sendError('Lead is already converted to a customer.', [], 400);
         }
 
-        $oldStatus = $lead->status;
-
-        $customer = Customer::create([
-            'name' => $lead->name,
-            'email' => $lead->email,
-            'phone' => $lead->phone,
-            'company' => $lead->company,
-            'status' => 'active',
-            'created_by' => $user->id,
-        ]);
-
-        $lead->update([
-            'status' => 'converted',
-            'converted_to_customer_id' => $customer->id,
-        ]);
-
-        $this->logActivity($lead, 'status_changed', "Lead status changed from {$oldStatus} to converted", $oldStatus, 'converted');
-
-        LeadActivity::create([
-            'lead_id' => $lead->id,
-            'user_id' => $user->id,
-            'activity_type' => 'converted',
-            'description' => "Lead converted to customer: {$customer->name}",
-            'old_value' => null,
-            'new_value' => "Customer #{$customer->id}",
-        ]);
+        $conversion = $lead->convertOrLinkCustomer($user->id, 'converted');
+        $customer = $conversion['customer'];
 
         return $this->sendResponse([
-            'lead' => new LeadResource($lead),
+            'lead' => new LeadResource($lead->fresh()),
             'customer_id' => $customer->id,
-        ], 'Lead converted to customer successfully.');
+            'customer_created' => $conversion['created'],
+        ], $conversion['created']
+            ? 'Lead converted to customer successfully.'
+            : 'Lead linked to existing customer successfully.');
     }
 
     /**

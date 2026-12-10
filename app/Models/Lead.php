@@ -325,12 +325,80 @@ class Lead extends Model
     }
 
     /**
+     * Convert this lead into a Customer (or link an existing Customer with matching email)
+     * inside a transaction and move the lead to $targetStatus ('won' or 'converted').
+     *
+     * @return array{customer: Customer, created: bool}
+     */
+    public function convertOrLinkCustomer(?int $actorId = null, string $targetStatus = 'converted'): array
+    {
+        $actorId = $actorId ?? auth()->id() ?? $this->assigned_to ?? $this->created_by;
+
+        return DB::transaction(function () use ($actorId, $targetStatus) {
+            if ($this->converted_to_customer_id) {
+                $existingById = Customer::find($this->converted_to_customer_id);
+                if ($existingById) {
+                    if ($this->status !== $targetStatus) {
+                        $this->recordStatusChange($targetStatus, $actorId, "Linked to customer: {$existingById->name}");
+                    }
+
+                    return ['customer' => $existingById, 'created' => false];
+                }
+            }
+
+            $email = trim((string) ($this->email ?? ''));
+            $existingByEmail = $email !== ''
+                ? Customer::query()->whereRaw('LOWER(TRIM(email)) = ?', [strtolower($email)])->first()
+                : null;
+
+            $created = false;
+            if ($existingByEmail) {
+                $customer = $existingByEmail;
+            } else {
+                $customer = Customer::create([
+                    'name' => $this->name,
+                    'email' => $this->email,
+                    'phone' => $this->phone,
+                    'company' => $this->company,
+                    'status' => 'active',
+                    'created_by' => $actorId,
+                    'assigned_to' => $this->assigned_to,
+                ]);
+                $created = true;
+            }
+
+            $this->update(['converted_to_customer_id' => $customer->id]);
+
+            $note = $created
+                ? "Converted to customer: {$customer->name}"
+                : "Linked to existing customer: {$customer->name}";
+
+            if ($this->status !== $targetStatus) {
+                $this->recordStatusChange($targetStatus, $actorId, $note);
+            }
+
+            LeadActivity::create([
+                'lead_id' => $this->id,
+                'user_id' => $actorId,
+                'activity_type' => 'converted',
+                'description' => $created
+                    ? "Lead converted to customer: {$customer->name}"
+                    : "Lead linked to existing customer: {$customer->name}",
+                'old_value' => null,
+                'new_value' => "Customer #{$customer->id}",
+            ]);
+
+            return ['customer' => $customer, 'created' => $created];
+        });
+    }
+
+    /**
      * Auto-update status based on activities
      */
     public function autoUpdateStatus(?int $userId = null): void
     {
-        // Don't auto-update if already converted or lost
-        if ($this->status === 'converted' || $this->status === 'lost') {
+        // Don't auto-update if already converted, won, or lost
+        if (in_array($this->status, ['converted', 'won', 'lost'], true)) {
             return;
         }
 

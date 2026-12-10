@@ -309,18 +309,47 @@ class LeadController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        $lead->recordStatusChange($request->status, Auth::id(), $request->notes);
+        $user = $request->user();
+        $nextStatus = (string) $request->status;
+        $customerId = $lead->converted_to_customer_id;
+        $customerCreated = false;
+        $message = 'Lead status updated to ' . ucfirst(str_replace('_', ' ', $nextStatus));
+
+        if (in_array($nextStatus, ['won', 'converted'], true) && ! $lead->isConverted()) {
+            if (! $user->can('convert', $lead)) {
+                if ($request->ajax() || $request->wantsJson()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'You do not have permission to convert leads to customers.',
+                    ], 403);
+                }
+
+                abort(403, 'You do not have permission to convert leads to customers.');
+            }
+
+            $conversion = $lead->convertOrLinkCustomer($user->id, $nextStatus);
+            $customerId = $conversion['customer']->id;
+            $customerCreated = $conversion['created'];
+            $label = $nextStatus === 'won' ? 'Won / Closed' : 'Converted';
+            $message = $customerCreated
+                ? "Lead marked as {$label} and added to Customers."
+                : "Lead marked as {$label} and linked to existing customer.";
+        } else {
+            $lead->recordStatusChange($nextStatus, $user->id, $request->notes);
+        }
 
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Lead status updated to ' . ucfirst(str_replace('_', ' ', $request->status)),
-                'status' => $request->status,
+                'message' => $message,
+                'status' => $nextStatus,
+                'customer_id' => $customerId,
+                'customer_created' => $customerCreated,
                 'lead' => $lead->fresh(),
             ]);
         }
 
-        return back()->with('success', 'Lead status updated successfully.');
+        return back()->with('success', $message);
     }
 
     /**
@@ -728,33 +757,13 @@ class LeadController extends Controller
             return back()->with('error', 'Lead is already converted.');
         }
 
-        $oldStatus = $lead->status;
-
-        $customer = \App\Models\Customer::create([
-            'name' => $lead->name,
-            'email' => $lead->email,
-            'phone' => $lead->phone,
-            'company' => $lead->company,
-            'status' => 'active',
-            'created_by' => $user->id,
-        ]);
-
-        $lead->recordStatusChange('converted', $user->id, "Converted to customer: {$customer->name}");
-
-        $lead->update([
-            'converted_to_customer_id' => $customer->id,
-        ]);
-
-        LeadActivity::create([
-            'lead_id' => $lead->id,
-            'user_id' => $user->id,
-            'activity_type' => 'converted',
-            'description' => "Lead converted to customer: {$customer->name}",
-            'new_value' => "Customer #{$customer->id}",
-        ]);
+        $conversion = $lead->convertOrLinkCustomer($user->id, 'converted');
+        $customer = $conversion['customer'];
 
         return redirect()->route('customers.show', $customer)
-            ->with('success', 'Lead converted to customer successfully.');
+            ->with('success', $conversion['created']
+                ? 'Lead converted to customer successfully.'
+                : 'Lead linked to existing customer successfully.');
     }
 
     /**
