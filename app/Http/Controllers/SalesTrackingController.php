@@ -7,6 +7,7 @@ use App\Models\Invoice;
 use App\Models\Lead;
 use App\Models\LeadFollowup;
 use App\Models\LeadStatusLog;
+use App\Models\ProjectPayment;
 use App\Models\User;
 use App\Rbac\DataScope;
 use Carbon\Carbon;
@@ -118,7 +119,7 @@ class SalesTrackingController extends Controller
 
         $followupCompletionRate = $followupsScheduled > 0 ? round(($followupsCompleted / $followupsScheduled) * 100, 1) : 0;
 
-        // Revenue from invoices for the scoped customers / rep in date range
+        // Revenue from booked project/client payments + non-overlapping invoices in date range
         $scopedCustomerIds = Customer::query()
             ->where(function ($q) use ($targetUserIds) {
                 $q->whereIn('assigned_to', $targetUserIds)
@@ -137,8 +138,48 @@ class SalesTrackingController extends Controller
             ->unique()
             ->filter();
 
+        $paymentQuery = ProjectPayment::query()
+            ->whereBetween('payment_date', [$startDate->toDateString(), $endDate->toDateString()]);
+
+        if ($selectedEmployeeId) {
+            $paymentQuery->where(function ($q) use ($scopedCustomerIds, $selectedEmployeeId) {
+                if ($scopedCustomerIds->isNotEmpty()) {
+                    $q->whereIn('customer_id', $scopedCustomerIds)
+                      ->orWhereHas('project', fn ($pq) => $pq->whereIn('customer_id', $scopedCustomerIds))
+                      ->orWhere('recorded_by', $selectedEmployeeId);
+                } else {
+                    $q->where('recorded_by', $selectedEmployeeId);
+                }
+            });
+        } elseif (! $user->isAdmin()) {
+            $paymentQuery->where(function ($q) use ($scopedCustomerIds, $targetUserIds) {
+                if ($scopedCustomerIds->isNotEmpty()) {
+                    $q->whereIn('customer_id', $scopedCustomerIds)
+                      ->orWhereHas('project', fn ($pq) => $pq->whereIn('customer_id', $scopedCustomerIds))
+                      ->orWhereIn('recorded_by', $targetUserIds);
+                } else {
+                    $q->whereIn('recorded_by', $targetUserIds);
+                }
+            });
+        }
+
+        $paymentRevenue = (float) $paymentQuery->sum('amount');
+        $paidProjectIds = ProjectPayment::query()
+            ->whereNotNull('project_id')
+            ->distinct()
+            ->pluck('project_id')
+            ->all();
+
         $revenueQuery = Invoice::query()
-            ->whereBetween('invoice_date', [$startDate, $endDate]);
+            ->whereNotIn('status', ['cancelled', 'draft'])
+            ->whereBetween('invoice_date', [$startDate->toDateString(), $endDate->toDateString()]);
+
+        if (! empty($paidProjectIds)) {
+            $revenueQuery->where(function ($q) use ($paidProjectIds) {
+                $q->whereNull('project_id')
+                  ->orWhereNotIn('project_id', $paidProjectIds);
+            });
+        }
 
         if ($selectedEmployeeId) {
             $revenueQuery->where(function ($q) use ($scopedCustomerIds, $selectedEmployeeId) {
@@ -156,7 +197,7 @@ class SalesTrackingController extends Controller
             }
         }
 
-        $totalRevenue = (float) $revenueQuery->sum('total_amount');
+        $totalRevenue = round($paymentRevenue + (float) $revenueQuery->sum('total_amount'), 2);
 
         // Status breakdown counts
         $statusBreakdown = [
