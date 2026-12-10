@@ -37,6 +37,16 @@ final class Navigation
             return $user->can('tasks.view');
         }
 
+        // Projects module is visible to delivery teams (tasks.view), Sales (to track their clients' projects), and Admin
+        if ($permission === 'projects.view') {
+            if ($user->isHr()) {
+                return false;
+            }
+            return $user->isAdmin()
+                || $user->can('tasks.view')
+                || ($user->isSales() && $user->can('customers.view'));
+        }
+
         // Employee Costing report: governed by reports.costing (Admin passes via Gate::before)
         if ($permission === 'reports.costing') {
             return $user->can('reports.costing');

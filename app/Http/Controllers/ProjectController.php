@@ -23,9 +23,8 @@ class ProjectController extends Controller
      */
     public function index(Request $request)
     {
-        $this->authorize('viewAny', Task::class);
-
         $user = $request->user();
+        $this->authorizeProjectView($user);
         $canViewFinance = $this->canViewFinance($user);
         $period = $request->string('period', 'all')->trim()->value() ?: 'all';
 
@@ -66,7 +65,8 @@ class ProjectController extends Controller
                 'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar,department,designation')->orderBy('sort_order')->orderBy('id'),
             ]);
 
-            if (! $user->isAdmin()) {
+            $canSeeAllClientProjectTasks = $user->isAdmin() || ($user->isSales() && $project->customer_id !== null);
+            if (! $canSeeAllClientProjectTasks) {
                 $taskQuery->where(function ($q) use ($user) {
                     $q->where('assigned_to', $user->id)
                         ->orWhere('assigned_by', $user->id)
@@ -252,7 +252,7 @@ class ProjectController extends Controller
                 'employees' => $assignableEmployees,
                 'team_filter_members' => collect($memberRosterMap)->sortBy('name')->values(),
                 'abilities' => [
-                    'create' => $user->can('create', Task::class),
+                    'create' => $this->canCreateProject($user),
                     'finance' => $canViewFinance,
                     'manage_portal' => $user->can('client_reporting.manage'),
                 ],
@@ -265,9 +265,8 @@ class ProjectController extends Controller
      */
     public function show(Request $request, Project $project)
     {
-        $this->authorize('viewAny', Task::class);
-
         $user = $request->user();
+        $this->authorizeProjectView($user);
 
         if (! $project->canBeAccessedBy($user)) {
             abort(403, 'Access denied. You do not have permission to view this project.');
@@ -346,7 +345,8 @@ class ProjectController extends Controller
                 'subtasks as subtasks_done_count' => fn ($q) => $q->where('is_completed', true),
             ]);
 
-        if (! $user->isAdmin()) {
+        $canSeeAllClientProjectTasks = $user->isAdmin() || ($user->isSales() && $project->customer_id !== null);
+        if (! $canSeeAllClientProjectTasks) {
             $teamMemberIds = $employees->pluck('id')->push($user->id)->unique()->all();
             $baseTaskQuery->where(function ($q) use ($teamMemberIds, $user) {
                 $q->whereIn('assigned_to', $teamMemberIds)
@@ -555,7 +555,7 @@ class ProjectController extends Controller
                     'customers' => $customers,
                     'is_manager' => $isManager,
                     'abilities' => [
-                        'create' => $user->can('create', Task::class),
+                        'create' => $user->can('create', Task::class) || $project->canBeManagedBy($user),
                         'manage' => $project->canBeManagedBy($user),
                         'finance' => $canViewFinance,
                         'book_payment' => $this->canBookPayment($user),
@@ -593,9 +593,9 @@ class ProjectController extends Controller
      */
     public function store(Request $request)
     {
-        $this->authorize('create', Task::class);
-
         $user = $request->user();
+        abort_unless($this->canCreateProject($user), 403, 'You do not have permission to create projects.');
+
         $canManagePortal = $user->can('client_reporting.manage');
         $canViewFinance = $this->canViewFinance($user);
 
@@ -628,6 +628,12 @@ class ProjectController extends Controller
 
         $validated = $request->validate($rules);
         $department = $user->isAdmin() ? ($validated['department'] ?? null) : $user->department;
+        if (! $user->isAdmin() && $user->isSales() && ! empty($validated['lead_user_id'])) {
+            $leadDept = User::where('id', (int) $validated['lead_user_id'])->value('department');
+            if ($leadDept) {
+                $department = $leadDept;
+            }
+        }
 
         $attributes = [
             'title' => $validated['title'],
@@ -708,9 +714,8 @@ class ProjectController extends Controller
      */
     public function update(Request $request, Project $project)
     {
-        $this->authorize('create', Task::class);
-
         $user = $request->user();
+        abort_unless($this->canCreateProject($user), 403, 'You do not have permission to edit projects.');
         if (! $project->canBeManagedBy($user)) {
             abort(403, 'Access denied. You can only edit projects belonging to your department.');
         }
@@ -1163,9 +1168,10 @@ class ProjectController extends Controller
      */
     public function destroy(Request $request, Project $project)
     {
-        $this->authorize('create', Task::class);
+        $user = $request->user();
+        abort_unless($this->canCreateProject($user), 403, 'You do not have permission to delete projects.');
 
-        if (! $project->canBeManagedBy($request->user())) {
+        if (! $project->canBeManagedBy($user)) {
             abort(403, 'Access denied. You can only delete projects belonging to your department.');
         }
 
@@ -1180,6 +1186,22 @@ class ProjectController extends Controller
         }
 
         return redirect()->route('tasks.index')->with('success', "Project \"{$title}\" deleted successfully.");
+    }
+
+    private function authorizeProjectView(User $user): void
+    {
+        abort_unless(
+            $user->isAdmin() || $user->can('tasks.view') || ($user->isSales() && $user->can('customers.view')),
+            403,
+            'You do not have permission to view projects.'
+        );
+    }
+
+    private function canCreateProject(User $user): bool
+    {
+        return $user->isAdmin()
+            || $user->can('tasks.create')
+            || ($user->isSales() && $user->can('customers.edit'));
     }
 
     private function canViewFinance(User $user): bool

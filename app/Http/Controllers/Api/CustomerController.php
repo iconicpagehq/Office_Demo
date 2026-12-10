@@ -548,7 +548,7 @@ class CustomerController extends BaseApiController
             'abilities' => [
                 'edit' => $user->can('customers.edit'),
                 'delete' => $user->can('customers.delete'),
-                'create_project' => $user->can('create', Task::class) || $user->isAdmin(),
+                'create_project' => $user->can('create', Task::class) || $user->isAdmin() || ($user->isSales() && $user->can('customers.edit')),
                 'book_payment' => $this->canBookPayment($user),
             ],
             'metrics' => [

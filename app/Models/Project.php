@@ -301,10 +301,11 @@ class Project extends Model
     }
 
     /**
-     * Scope projects visible to a given user based on role, department, and project onboarding.
+     * Scope projects visible to a given user based on role, department, client ownership, and project onboarding.
      * - Admins see all projects.
-     * - Managers see projects in their department plus any project they are onboarded on.
-     * - Employees see only projects they are onboarded on (team member, creator, or task/sub-task participant).
+     * - Sales users see projects linked to their visible clients (via Customer::forUser) plus any project they are onboarded on.
+     * - Non-sales Managers see projects in their department plus any project they are onboarded on.
+     * - Non-sales Employees see only projects they are onboarded on (team member, creator, or task/sub-task participant).
      */
     public function scopeForUser($query, User $user)
     {
@@ -313,14 +314,19 @@ class Project extends Model
         }
 
         $isManager = $user->isManager();
+        $isSales = $user->isSales();
 
-        return $query->where(function ($q) use ($user, $isManager) {
+        return $query->where(function ($q) use ($user, $isManager, $isSales) {
             if ($isManager && $user->department) {
                 $userDept = strtolower(trim((string) $user->department));
                 $q->whereRaw('LOWER(TRIM(department)) = ?', [$userDept])
                   ->orWhere('created_by', $user->id);
             } else {
                 $q->where('created_by', $user->id);
+            }
+
+            if ($isSales) {
+                $q->orWhereHas('customer', fn ($cq) => $cq->forUser($user));
             }
 
             $q->orWhereHas('members', fn ($mq) => $mq->where('users.id', $user->id))
@@ -343,6 +349,12 @@ class Project extends Model
 
         if ($this->created_by && (int) $this->created_by === (int) $user->id) {
             return true;
+        }
+
+        if ($user->isSales() && $this->customer_id) {
+            if (Customer::query()->forUser($user)->where('id', $this->customer_id)->exists()) {
+                return true;
+            }
         }
 
         if ($user->isManager() && $this->department && $user->department) {
@@ -377,6 +389,12 @@ class Project extends Model
 
         if ($user->isManager() && $this->department && $user->department && strtolower((string) $this->department) === strtolower((string) $user->department)) {
             return true;
+        }
+
+        if ($user->isSales() && $user->isManager() && $this->customer_id) {
+            if (Customer::query()->forUser($user)->where('id', $this->customer_id)->exists()) {
+                return true;
+            }
         }
 
         return false;

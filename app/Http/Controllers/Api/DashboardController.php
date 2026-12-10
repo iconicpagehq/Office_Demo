@@ -349,7 +349,7 @@ class DashboardController extends BaseApiController
                 'customers' => $canCustomers ? route('customers.index') : null,
                 'invoices' => $canInvoices ? route('invoices.index') : null,
                 'tasks' => ($canTasks && Route::has('tasks.index')) ? route('tasks.index') : null,
-                'projects' => ($canTasks && Route::has('projects.index')) ? route('projects.index') : null,
+                'projects' => (($canTasks || ($user->isSales() && $canCustomers)) && Route::has('projects.index')) ? route('projects.index') : null,
                 'attendance' => ($canMyAttendance && Route::has('my-attendance.index')) ? route('my-attendance.index') : null,
                 'leaves' => ($canMyLeaves && Route::has('my-leaves.index')) ? route('my-leaves.index') : null,
                 'expenses' => $canExpenses ? '/expenses' : ($canMyExpenses ? '/my-expenses' : null),
