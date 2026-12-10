@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Lead;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreLeadRequest extends FormRequest
@@ -14,6 +15,21 @@ class StoreLeadRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $merge = [];
+        if ($this->has('email') && is_string($this->input('email'))) {
+            $merge['email'] = strtolower(trim($this->input('email')));
+        }
+        if ($this->has('phone') && is_string($this->input('phone'))) {
+            $trimmedPhone = trim($this->input('phone'));
+            $merge['phone'] = $trimmedPhone !== '' ? $trimmedPhone : null;
+        }
+        if ($merge !== []) {
+            $this->merge($merge);
+        }
+    }
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -21,15 +37,20 @@ class StoreLeadRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
-            'phone' => 'nullable|string|max:255',
+        return array_merge(Lead::contactValidationRules(false), [
             'company' => 'nullable|string|max:255',
             'source' => 'nullable|string|max:255',
             'lead_sheet_id' => 'nullable|exists:lead_sheets,id',
             'status' => 'nullable|in:new,contacted,follow_up,interested,qualified,converted,won,lost',
             'assigned_to' => 'nullable|exists:users,id',
-        ];
+        ]);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return Lead::contactValidationMessages();
     }
 }

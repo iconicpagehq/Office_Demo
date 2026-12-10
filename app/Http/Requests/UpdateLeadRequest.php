@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Lead;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateLeadRequest extends FormRequest
@@ -14,6 +15,21 @@ class UpdateLeadRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $merge = [];
+        if ($this->has('email') && is_string($this->input('email'))) {
+            $merge['email'] = strtolower(trim($this->input('email')));
+        }
+        if ($this->has('phone') && is_string($this->input('phone'))) {
+            $trimmedPhone = trim($this->input('phone'));
+            $merge['phone'] = $trimmedPhone !== '' ? $trimmedPhone : null;
+        }
+        if ($merge !== []) {
+            $this->merge($merge);
+        }
+    }
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -21,10 +37,7 @@ class UpdateLeadRequest extends FormRequest
      */
     public function rules(): array
     {
-        return [
-            'name' => 'sometimes|required|string|max:255',
-            'email' => 'sometimes|required|email|max:255',
-            'phone' => 'nullable|string|max:255',
+        return array_merge(Lead::contactValidationRules(true), [
             'company' => 'nullable|string|max:255',
             'source' => 'nullable|string|max:255',
             'lead_sheet_id' => 'nullable|exists:lead_sheets,id',
@@ -32,6 +45,14 @@ class UpdateLeadRequest extends FormRequest
             'assigned_to' => 'nullable|exists:users,id',
             'extra_fields' => 'nullable|array',
             'extra_fields.*' => 'nullable|string|max:1000',
-        ];
+        ]);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return Lead::contactValidationMessages();
     }
 }

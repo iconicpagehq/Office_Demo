@@ -46,6 +46,9 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
     /** @var array<string, true> */
     protected array $seenEmails = [];
 
+    /** @var array<string, true> */
+    protected array $seenPhones = [];
+
     protected ?int $actorId;
 
     public function __construct(protected ?int $leadSheetId = null, ?int $actorId = null)
@@ -66,6 +69,7 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
 
         $candidates = [];
         $emailsToCheck = [];
+        $phonesToCheck = [];
 
         foreach ($rows as $row) {
             $this->currentRowNumber++;
@@ -87,8 +91,8 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
 
             if ($email === null || $email === '') {
                 $rowErrors[] = 'The email field is required.';
-            } elseif (mb_strlen($email) > 255 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-                $rowErrors[] = 'The email must be a valid email address.';
+            } elseif (! Lead::isValidEmail($email)) {
+                $rowErrors[] = 'The email must be a valid email address (e.g. name@company.com).';
             }
 
             if ($rowErrors !== []) {
@@ -97,22 +101,29 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
                 continue;
             }
 
-            $emailKey = strtolower($email);
-            if (isset($this->seenEmails[$emailKey])) {
+            $emailKey = strtolower(trim($email));
+            $phoneKey = $this->normalizePhoneKey($mapped['phone']);
+
+            if (isset($this->seenEmails[$emailKey]) || ($phoneKey !== null && isset($this->seenPhones[$phoneKey]))) {
                 $this->duplicateCount++;
 
                 continue;
             }
 
             $this->seenEmails[$emailKey] = true;
-            $emailsToCheck[$emailKey] = $email;
+            $emailsToCheck[$emailKey] = $emailKey;
+            if ($phoneKey !== null) {
+                $this->seenPhones[$phoneKey] = true;
+                $phonesToCheck[$phoneKey] = true;
+            }
 
             $extraFields = $this->extractExtraFields($raw, $mapped['consumed_keys']);
 
             $candidates[] = [
                 'email_key' => $emailKey,
+                'phone_key' => $phoneKey,
                 'name' => $name,
-                'email' => $email,
+                'email' => $emailKey,
                 'phone' => $mapped['phone'] !== null ? mb_substr($mapped['phone'], 0, 255) : null,
                 'company' => $mapped['company'] !== null ? mb_substr($mapped['company'], 0, 255) : null,
                 'source' => mb_substr($mapped['source'] ?: 'Meta Ads', 0, 255),
@@ -125,19 +136,36 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
             return;
         }
 
-        // Single batch duplicate check across all leads (including soft-deleted) for this 500-row chunk
-        $emailValues = array_values(array_unique(array_merge(
-            array_values($emailsToCheck),
-            array_keys($emailsToCheck)
-        )));
-
-        $existingLookup = [];
-        foreach (array_chunk($emailValues, 500) as $emailChunk) {
+        // Single batch duplicate check across all leads (including soft-deleted) for email + phone
+        $existingEmailLookup = [];
+        foreach (array_chunk(array_keys($emailsToCheck), 500) as $emailChunk) {
+            $placeholders = implode(',', array_fill(0, count($emailChunk), '?'));
             $found = DB::table('leads')
-                ->whereIn('email', $emailChunk)
+                ->whereRaw("LOWER(TRIM(email)) IN ({$placeholders})", $emailChunk)
                 ->pluck('email');
             foreach ($found as $existingEmail) {
-                $existingLookup[strtolower((string) $existingEmail)] = true;
+                $existingEmailLookup[strtolower(trim((string) $existingEmail))] = true;
+            }
+        }
+
+        $existingPhoneLookup = [];
+        if ($phonesToCheck !== []) {
+            foreach (array_chunk(array_keys($phonesToCheck), 500) as $phoneChunk) {
+                $placeholders = implode(',', array_fill(0, count($phoneChunk), '?'));
+                $foundPhones = DB::table('leads')
+                    ->whereNotNull('phone')
+                    ->where('phone', '!=', '')
+                    ->whereRaw(
+                        "RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), 10) IN ({$placeholders})",
+                        $phoneChunk
+                    )
+                    ->pluck('phone');
+                foreach ($foundPhones as $existingPhone) {
+                    $norm = $this->normalizePhoneKey((string) $existingPhone);
+                    if ($norm !== null) {
+                        $existingPhoneLookup[$norm] = true;
+                    }
+                }
             }
         }
 
@@ -145,7 +173,10 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
         $toInsert = [];
 
         foreach ($candidates as $item) {
-            if (isset($existingLookup[$item['email_key']])) {
+            if (
+                isset($existingEmailLookup[$item['email_key']])
+                || ($item['phone_key'] !== null && isset($existingPhoneLookup[$item['phone_key']]))
+            ) {
                 $this->duplicateCount++;
 
                 continue;
@@ -278,6 +309,19 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
         $phone = preg_replace('/^p:/i', '', $phone) ?? $phone;
 
         return trim($phone) !== '' ? trim($phone) : null;
+    }
+
+    protected function normalizePhoneKey(?string $phone): ?string
+    {
+        if ($phone === null || trim($phone) === '') {
+            return null;
+        }
+        $digits = preg_replace('/\D+/', '', $phone) ?? '';
+        if (strlen($digits) < 7) {
+            return null;
+        }
+
+        return strlen($digits) > 10 ? substr($digits, -10) : $digits;
     }
 
     protected function normalizeSource(string $source): string

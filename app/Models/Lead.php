@@ -584,4 +584,80 @@ class Lead extends Model
             }
         }
     }
+
+    /**
+     * Strict email check requiring user@domain.tld (2+ alpha TLD, rejects test@invalid or @gmail.x).
+     */
+    public static function isValidEmail(?string $email): bool
+    {
+        if ($email === null) {
+            return false;
+        }
+        $trimmed = trim($email);
+        if ($trimmed === '' || mb_strlen($trimmed) > 255) {
+            return false;
+        }
+
+        return filter_var($trimmed, FILTER_VALIDATE_EMAIL) !== false
+            && preg_match('/^[^\s@]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/', $trimmed) === 1;
+    }
+
+    /**
+     * Shared email and phone validation rules for creating/updating Leads.
+     *
+     * @return array<string, mixed>
+     */
+    public static function contactValidationRules(bool $isUpdate = false): array
+    {
+        $prefix = $isUpdate ? ['sometimes', 'required'] : ['required'];
+
+        return [
+            'name' => [...$prefix, 'string', 'max:255'],
+            'email' => [
+                ...$prefix,
+                'string',
+                'max:255',
+                'email:rfc,filter',
+                'regex:/^[^\s@]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/',
+            ],
+            'phone' => [
+                'nullable',
+                'string',
+                'max:30',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    if ($value === null || trim((string) $value) === '') {
+                        return;
+                    }
+                    $str = trim((string) $value);
+                    if (preg_match('/[A-Za-z]/', $str)) {
+                        $fail('Phone number cannot contain letters.');
+
+                        return;
+                    }
+                    if (! preg_match('/^[+\d\s().-]+$/', $str)) {
+                        $fail('Phone number may only contain digits, +, spaces, hyphens, or parentheses.');
+
+                        return;
+                    }
+                    $digits = preg_replace('/\D+/', '', $str) ?? '';
+                    if (strlen($digits) < 7 || strlen($digits) > 15) {
+                        $fail('Please enter a valid phone number containing 7 to 15 digits.');
+                    }
+                },
+            ],
+        ];
+    }
+
+    /**
+     * Friendly error messages paired with contactValidationRules().
+     *
+     * @return array<string, string>
+     */
+    public static function contactValidationMessages(): array
+    {
+        return [
+            'email.email' => 'Please enter a valid email address (e.g. name@company.com).',
+            'email.regex' => 'Please enter a valid email address with a valid domain extension (e.g. name@company.com).',
+        ];
+    }
 }

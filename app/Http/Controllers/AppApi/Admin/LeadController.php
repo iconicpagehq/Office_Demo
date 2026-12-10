@@ -94,15 +94,15 @@ class LeadController extends BaseApiController
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
-            'phone' => 'nullable|string|max:255',
-            'company' => 'nullable|string|max:255',
-            'source' => 'nullable|string|max:255',
-            'status' => 'nullable|' . self::STATUSES,
-            'assigned_to' => 'nullable|exists:users,id',
-        ]);
+        $validated = $request->validate(
+            array_merge(Lead::contactValidationRules(false), [
+                'company' => 'nullable|string|max:255',
+                'source' => 'nullable|string|max:255',
+                'status' => 'nullable|' . self::STATUSES,
+                'assigned_to' => 'nullable|exists:users,id',
+            ]),
+            Lead::contactValidationMessages()
+        );
 
         $lead = Lead::create([
             ...$validated,
@@ -119,17 +119,17 @@ class LeadController extends BaseApiController
     {
         $this->ensureVisible($request, $lead);
 
-        $validated = $request->validate([
-            'name' => 'sometimes|required|string|max:255',
-            'email' => 'sometimes|required|email|max:255',
-            'phone' => 'nullable|string|max:255',
-            'company' => 'nullable|string|max:255',
-            'source' => 'nullable|string|max:255',
-            'status' => 'nullable|' . self::STATUSES,
-            'assigned_to' => 'nullable|exists:users,id',
-            'extra_fields' => 'nullable|array',
-            'extra_fields.*' => 'nullable|string|max:1000',
-        ]);
+        $validated = $request->validate(
+            array_merge(Lead::contactValidationRules(true), [
+                'company' => 'nullable|string|max:255',
+                'source' => 'nullable|string|max:255',
+                'status' => 'nullable|' . self::STATUSES,
+                'assigned_to' => 'nullable|exists:users,id',
+                'extra_fields' => 'nullable|array',
+                'extra_fields.*' => 'nullable|string|max:1000',
+            ]),
+            Lead::contactValidationMessages()
+        );
 
         $oldStatus = $lead->status;
         $lead->update($validated);
