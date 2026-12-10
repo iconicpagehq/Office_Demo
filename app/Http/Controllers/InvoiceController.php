@@ -8,6 +8,7 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\InvoicePayment;
 use App\Models\Customer;
+use App\Models\Project;
 use App\Models\Service;
 use App\Models\RecurringInvoiceTemplate;
 use App\Models\RecurringInvoiceItem;
@@ -30,7 +31,7 @@ class InvoiceController extends Controller
 
         $user = Auth::user();
 
-        $query = Invoice::with(['customer', 'creator'])->withCount('payments');
+        $query = Invoice::with(['customer', 'project:id,title', 'creator'])->withCount('payments');
 
         // Data scope. No-op for the admin.
         $query->applyDataScope($user, 'invoices');
@@ -104,6 +105,7 @@ class InvoiceController extends Controller
         $user = Auth::user();
 
         $customers = Customer::where('status', 'active')->orderBy('name')->get();
+        $projects = Project::query()->whereNotNull('customer_id')->orderBy('title')->get(['id', 'title', 'customer_id', 'client_name', 'status']);
         $services = Service::active()->orderBy('name')->get();
 
         $departments = collect();
@@ -112,6 +114,7 @@ class InvoiceController extends Controller
         if (request()->wantsJson()) {
             return response()->json(['success' => true, 'data' => [
                 'customers' => $this->customerOptions($customers),
+                'projects' => $this->projectOptions($projects),
                 'services' => $this->serviceOptions($services),
                 'statuses' => $this->statusOptions(),
                 'defaults' => [
@@ -171,6 +174,7 @@ class InvoiceController extends Controller
             $invoice = Invoice::create([
                 'invoice_number' => $invoiceNumber,
                 'customer_id' => $data['customer_id'],
+                'project_id' => $data['project_id'] ?? null,
                 'brand' => $data['brand'] ?? null,
                 // 'department_id' => null, // Removed
                 'invoice_date' => $data['invoice_date'],
@@ -301,7 +305,7 @@ class InvoiceController extends Controller
 
         // Removed department permission check
 
-        $invoice->load(['customer', 'creator', 'items.service', 'payments.creator']); // Removed department from load
+        $invoice->load(['customer', 'project:id,title', 'creator', 'items.service', 'payments.creator']); // Removed department from load
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'data' => [
@@ -322,30 +326,32 @@ class InvoiceController extends Controller
 
         // Removed department permission check
 
-        // Draft and sent invoices without payments can be edited.
-        if (! in_array($invoice->status, ['draft', 'sent'], true) || $invoice->payments()->exists()) {
+        // Paid and cancelled invoices stay immutable; draft, sent, partial, and overdue can be revised.
+        if (in_array($invoice->status, ['paid', 'cancelled'], true)) {
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Only draft or unpaid sent invoices can be edited.',
+                    'message' => 'Paid or cancelled invoices cannot be edited.',
                 ], 422);
             }
 
             return redirect()->route('invoices.show', $invoice)
-                ->with('error', 'Only draft or unpaid sent invoices can be edited.');
+                ->with('error', 'Paid or cancelled invoices cannot be edited.');
         }
 
         $customers = Customer::where('status', 'active')->orderBy('name')->get();
+        $projects = Project::query()->whereNotNull('customer_id')->orderBy('title')->get(['id', 'title', 'customer_id', 'client_name', 'status']);
         $services = Service::active()->orderBy('name')->get();
 
         $departments = collect(); // Removed departments
 
-        $invoice->load(['customer', 'items.service']);
+        $invoice->load(['customer', 'project:id,title', 'items.service']);
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'data' => [
                 'invoice' => $this->invoiceFormData($invoice),
                 'customers' => $this->customerOptions($customers),
+                'projects' => $this->projectOptions($projects),
                 'services' => $this->serviceOptions($services),
                 'statuses' => $this->statusOptions(),
             ]]);
@@ -364,17 +370,17 @@ class InvoiceController extends Controller
 
         // Removed department permission check
 
-        // Keep paid/partial/cancelled accounting records immutable.
-        if (! in_array($invoice->status, ['draft', 'sent'], true) || $invoice->payments()->exists()) {
+        // Keep paid/cancelled accounting records immutable.
+        if (in_array($invoice->status, ['paid', 'cancelled'], true)) {
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Only draft or unpaid sent invoices can be edited.',
+                    'message' => 'Paid or cancelled invoices cannot be edited.',
                 ], 422);
             }
 
             return redirect()->route('invoices.show', $invoice)
-                ->with('error', 'Only draft or unpaid sent invoices can be edited.');
+                ->with('error', 'Paid or cancelled invoices cannot be edited.');
         }
 
         $data = $request->validated();
@@ -382,6 +388,7 @@ class InvoiceController extends Controller
         // Read before the update: deciding whether this is an "approval" needs
         // to know where the invoice came from, not where it ends up.
         $wasAlreadySent = $invoice->status !== 'draft';
+        $paidAmount = (float) $invoice->getPaidAmount();
 
         // Calculate totals authoritatively
         $items = $data['items'] ?? [];
@@ -395,10 +402,24 @@ class InvoiceController extends Controller
         $data['discount_amount'] = (float) ($data['discount_amount'] ?? 0);
         $data['total_amount'] = max(0, $subtotal + $data['tax_amount'] - $data['discount_amount']);
 
+        if ($paidAmount > 0 && $data['total_amount'] < $paidAmount) {
+            $message = 'Total amount cannot be less than the already paid amount (' . number_format($paidAmount, 2) . ').';
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $message,
+                    'errors' => ['total_amount' => [$message]],
+                ], 422);
+            }
+
+            return back()->withInput()->withErrors(['total_amount' => $message]);
+        }
+
         DB::beginTransaction();
         try {
             $invoice->update([
                 'customer_id' => $data['customer_id'],
+                'project_id' => array_key_exists('project_id', $data) ? ($data['project_id'] ?: null) : $invoice->project_id,
                 'brand' => $data['brand'] ?? null,
                 // 'department_id' => $data['department_id'], // Removed
                 'invoice_date' => $data['invoice_date'],
@@ -407,7 +428,7 @@ class InvoiceController extends Controller
                 'tax_amount' => $data['tax_amount'] ?? 0,
                 'discount_amount' => $data['discount_amount'] ?? 0,
                 'total_amount' => $data['total_amount'],
-                'status' => $data['status'] ?? 'draft',
+                'status' => $paidAmount > 0 ? $invoice->status : ($data['status'] ?? $invoice->status ?? 'draft'),
                 'payment_terms' => $data['payment_terms'] ?? null,
                 'notes' => $data['notes'] ?? null,
             ]);
@@ -437,6 +458,11 @@ class InvoiceController extends Controller
                     InvoiceItem::create($existingItem->toArray());
                 }
                 throw $e;
+            }
+
+            if ($paidAmount > 0) {
+                $invoice->refresh();
+                $invoice->updateStatus();
             }
 
             DB::commit();
@@ -731,6 +757,17 @@ class InvoiceController extends Controller
         ])->values()->all();
     }
 
+    private function projectOptions($projects): array
+    {
+        return $projects->map(fn (Project $project) => [
+            'id' => $project->id,
+            'title' => $project->title,
+            'customer_id' => $project->customer_id,
+            'client_name' => $project->client_name,
+            'status' => $project->status,
+        ])->values()->all();
+    }
+
     private function serviceOptions($services): array
     {
         return $services->map(fn (Service $service) => [
@@ -747,6 +784,11 @@ class InvoiceController extends Controller
         return [
             'id' => $invoice->id,
             'invoice_number' => $invoice->invoice_number,
+            'project_id' => $invoice->project_id,
+            'project' => $invoice->project ? [
+                'id' => $invoice->project->id,
+                'title' => $invoice->project->title,
+            ] : null,
             'brand' => $invoice->brand,
             'customer' => $invoice->customer ? [
                 'id' => $invoice->customer->id,
@@ -818,7 +860,7 @@ class InvoiceController extends Controller
             'can_send' => in_array($invoice->status, ['draft', 'sent', 'partial', 'paid'], true),
             'can_cancel' => ! in_array($invoice->status, ['paid', 'cancelled'], true),
             'can_delete' => $invoice->status === 'draft',
-            'can_edit' => in_array($invoice->status, ['draft', 'sent'], true) && $invoice->payments->isEmpty(),
+            'can_edit' => ! in_array($invoice->status, ['paid', 'cancelled'], true),
         ]);
     }
 
@@ -828,12 +870,16 @@ class InvoiceController extends Controller
             'id' => $invoice->id,
             'invoice_number' => $invoice->invoice_number,
             'customer_id' => $invoice->customer_id,
+            'project_id' => $invoice->project_id,
             'brand' => $invoice->brand,
             'invoice_date' => optional($invoice->invoice_date)->toDateString(),
             'due_date' => optional($invoice->due_date)->toDateString(),
             'payment_terms' => $invoice->payment_terms,
             'notes' => $invoice->notes,
             'status' => $invoice->status,
+            'tax_amount' => (float) $invoice->tax_amount,
+            'discount_amount' => (float) $invoice->discount_amount,
+            'paid_amount' => $invoice->getPaidAmount(),
             'items' => $invoice->items->map(fn (InvoiceItem $item) => [
                 'service_id' => $item->service_id,
                 'description' => $item->description,

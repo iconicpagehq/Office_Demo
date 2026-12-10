@@ -12,6 +12,7 @@ use App\Models\ProjectPayment;
 use App\Models\Task;
 use App\Models\User;
 use App\Rbac\AuditLogger;
+use App\Services\ProjectInvoiceService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -689,6 +690,8 @@ class ProjectController extends Controller
             $project->members()->sync($memberSync);
         }
 
+        $invoice = ProjectInvoiceService::ensureForProject($project, $user->id);
+
         if ($canManagePortal) {
             AuditLogger::record('project_client_portal_updated', 'projects', $project->getKey(), null, [
                 'customer_id' => $project->customer_id,
@@ -702,7 +705,11 @@ class ProjectController extends Controller
             return response()->json([
                 'success' => true,
                 'project' => $project,
-                'message' => "Project \"{$project->title}\" created successfully.",
+                'invoice_id' => $invoice?->id,
+                'invoice_number' => $invoice?->invoice_number,
+                'message' => $invoice
+                    ? "Project \"{$project->title}\" and invoice {$invoice->invoice_number} created successfully."
+                    : "Project \"{$project->title}\" created successfully.",
             ]);
         }
 
@@ -925,6 +932,7 @@ class ProjectController extends Controller
 
         $project->unsetRelation('payments');
         $project->syncCompletionState();
+        ProjectInvoiceService::syncProjectPayment($project, $payment, $user->id);
 
         AuditLogger::record('project_payment_booked', 'projects', $project->getKey(), null, [
             'payment_id' => $payment->id,
@@ -952,6 +960,7 @@ class ProjectController extends Controller
         $payment->delete();
         $project->unsetRelation('payments');
         $project->syncCompletionState();
+        ProjectInvoiceService::syncProjectPayment($project, $payment, $user->id);
 
         return response()->json([
             'success' => true,

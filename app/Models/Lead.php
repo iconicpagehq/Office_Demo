@@ -6,6 +6,7 @@ use App\Events\LeadCreated;
 use App\Events\LeadStatusChanged;
 use App\Rbac\Concerns\Auditable;
 use App\Rbac\HasDataScope;
+use App\Services\ProjectInvoiceService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -500,6 +501,8 @@ class Lead extends Model
                 $project->syncCompletionState();
             }
 
+            $invoice = ProjectInvoiceService::ensureForProject($project, $actorId, $bookedNow, $startDate);
+
             $this->update(['converted_to_customer_id' => $customer->id]);
 
             $clientLabel = $customer->company ?: $customer->name;
@@ -529,6 +532,7 @@ class Lead extends Model
                 'customer' => $customer,
                 'customer_created' => $customerCreated,
                 'project' => $project,
+                'invoice' => $invoice,
             ];
         });
     }

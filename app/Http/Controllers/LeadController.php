@@ -349,10 +349,11 @@ class LeadController extends Controller
                 $result = $lead->pushToClientAndProject($user->id, $pushData, $nextStatus);
                 $customerId = $result['customer']->id;
                 $projectId = $result['project']->id;
+                $invoice = $result['invoice'] ?? null;
                 $customerCreated = $result['customer_created'];
                 $message = $customerCreated
-                    ? 'Client and project created!'
-                    : 'Linked to existing client and project created!';
+                    ? 'Client, project, and invoice created!'
+                    : 'Linked to existing client; project and invoice created!';
 
                 if ($request->ajax() || $request->wantsJson()) {
                     return response()->json([
@@ -361,6 +362,8 @@ class LeadController extends Controller
                         'status' => $nextStatus,
                         'customer_id' => $customerId,
                         'project_id' => $projectId,
+                        'invoice_id' => $invoice?->id,
+                        'invoice_number' => $invoice?->invoice_number,
                         'customer_created' => $customerCreated,
                         'lead' => $lead->fresh(),
                     ]);

@@ -410,10 +410,12 @@ class LeadController extends BaseApiController
                 'lead' => new LeadResource($lead->fresh()),
                 'customer_id' => $result['customer']->id,
                 'project_id' => $result['project']->id,
+                'invoice_id' => $result['invoice']?->id,
+                'invoice_number' => $result['invoice']?->invoice_number,
                 'customer_created' => $result['customer_created'],
             ], $result['customer_created']
-                ? 'Client and project created!'
-                : 'Linked to existing client and project created!');
+                ? 'Client, project, and invoice created!'
+                : 'Linked to existing client; project and invoice created!');
         }
 
         $conversion = $lead->convertOrLinkCustomer($user->id, 'converted');
