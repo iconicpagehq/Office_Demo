@@ -16,13 +16,12 @@ class LeadSheetController extends BaseApiController
 {
     private const STATUS_META = [
         'new' => ['label' => 'New', 'color' => '#002e79'],
-        'contacted' => ['label' => 'Contacted', 'color' => '#2563eb'],
-        'follow_up' => ['label' => 'Follow Up', 'color' => '#d97706'],
-        'interested' => ['label' => 'Interested', 'color' => '#7c3aed'],
-        'qualified' => ['label' => 'Qualified', 'color' => '#0891b2'],
-        'converted' => ['label' => 'Converted', 'color' => '#0b8a62'],
+        'contacted' => ['label' => 'Called', 'color' => '#2563eb'],
+        'follow_up' => ['label' => 'Called not picked', 'color' => '#d97706'],
+        'interested' => ['label' => 'Zoom meet done', 'color' => '#7c3aed'],
+        'qualified' => ['label' => 'Quotation proposal sent', 'color' => '#0891b2'],
         'won' => ['label' => 'Won', 'color' => '#10b981'],
-        'lost' => ['label' => 'Lost', 'color' => '#dc2626'],
+        'lost' => ['label' => 'Dead', 'color' => '#dc2626'],
     ];
 
     /**
@@ -965,11 +964,15 @@ class LeadSheetController extends BaseApiController
         // 5. Stage tabs with color & counts
         $stages = [];
         foreach (self::STATUS_META as $key => $meta) {
+            $count = $byStatus[$key] ?? 0;
+            if ($key === 'won') {
+                $count += $byStatus['converted'] ?? 0;
+            }
             $stages[] = [
                 'key' => $key,
                 'label' => $meta['label'],
                 'color' => $meta['color'],
-                'count' => $byStatus[$key],
+                'count' => $count,
             ];
         }
 
