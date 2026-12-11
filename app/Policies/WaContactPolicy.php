@@ -23,7 +23,7 @@ class WaContactPolicy extends BasePolicy
 {
     public function viewAny(User $user): bool
     {
-        return $this->permittedForModule($user, 'whatsapp');
+        return $this->permittedForModule($user, 'whatsapp.view');
     }
 
     public function view(User $user, WaContact $contact): bool
