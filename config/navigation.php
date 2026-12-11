@@ -216,6 +216,16 @@ return [
                     'active' => ['leads.calendar'],
                 ],
 
+                [
+                    // A leaf into the SPA: no backend route exists for it, and
+                    // items with an explicit url skip route resolution entirely.
+                    'label' => 'WhatsApp',
+                    'icon' => 'M12 2a10 10 0 00-8.6 15L2 22l5.1-1.3A10 10 0 1012 2zm5.3 14.3c-.2.6-1.5 1.2-2 1.2-.5.1-1.2.1-1.9-.1-.4-.1-1-.3-1.8-.6-3.2-1.4-5.2-4.6-5.4-4.8-.1-.2-1.2-1.6-1.2-3.1s.8-2.2 1-2.5c.2-.3.5-.4.7-.4h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.4.5c-.1.2-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.4 2.4 1.5.3.2.5.1.6-.1l.7-.8c.2-.3.4-.2.6-.1l2 .9c.3.1.4.2.5.3.1.2.1.7-.2 1.4z',
+                    'url' => '/whatsapp',
+                    'permission' => 'whatsapp.view',
+                    'active' => [],
+                ],
+
             ],
         ],
 
