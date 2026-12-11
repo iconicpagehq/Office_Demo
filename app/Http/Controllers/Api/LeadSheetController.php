@@ -917,7 +917,7 @@ class LeadSheetController extends BaseApiController
             ->limit(10)
             ->get()
             ->map(fn (LeadFollowup $f) => [
-                'id' => $f->id,
+                'id' => 'fu-'.$f->id,
                 'lead_id' => $f->lead_id,
                 'lead_name' => $f->lead?->name ?? 'Lead #' . $f->lead_id,
                 'phone' => $f->lead?->phone,
@@ -926,6 +926,26 @@ class LeadSheetController extends BaseApiController
                 'completed_human' => optional($f->updated_at)->diffForHumans() ?? '',
                 'notes' => $f->outcome ?: $f->notes ?: 'Follow-up completed — open lead to review or add notes',
             ])->values()->all();
+
+        if (count($completedFollowups) === 0) {
+            $completedFollowups = LeadActivity::query()
+                ->with(['lead:id,name,phone,company,status'])
+                ->whereIn('lead_id', $leadIdsSub)
+                ->where('activity_type', 'call')
+                ->latest('created_at')
+                ->limit(10)
+                ->get()
+                ->map(fn (LeadActivity $act) => [
+                    'id' => 'act-'.$act->id,
+                    'lead_id' => $act->lead_id,
+                    'lead_name' => $act->lead?->name ?? 'Lead #' . $act->lead_id,
+                    'phone' => $act->lead?->phone,
+                    'lead_status' => $act->lead?->status ?? 'contacted',
+                    'followup_type' => 'Call',
+                    'completed_human' => optional($act->created_at)->diffForHumans() ?? '',
+                    'notes' => $act->description ?: 'Call logged',
+                ])->values()->all();
+        }
 
         // 3. Not called yet (status = new)
         $notCalledLeads = (clone $baseLeads)
