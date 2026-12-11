@@ -905,18 +905,44 @@ class LeadController extends Controller
 
         $request->validate([
             'action' => 'required|string|in:call,whatsapp',
+            'channel' => 'nullable|string|in:phone,whatsapp',
+            'outcome' => 'nullable|string|max:120',
+            'note' => 'nullable|string|max:500',
+            'attempt' => 'nullable|integer|min:1|max:10',
         ]);
 
         $action = $request->action;
+        $channel = $request->input('channel', 'phone');
+        $outcome = trim((string) $request->input('outcome', ''));
+        $note = trim((string) $request->input('note', ''));
+        $attempt = (int) $request->input('attempt', 0);
         $description = '';
 
         if ($action === 'call') {
-            $description = 'Initiated a phone call';
+            if ($outcome !== '') {
+                $channelLabel = $channel === 'whatsapp' ? 'WhatsApp call' : 'Phone call';
+                $ordinal = match ($attempt) {
+                    1 => '1st',
+                    2 => '2nd',
+                    3 => '3rd',
+                    default => ($attempt > 0 ? "{$attempt}th" : ''),
+                };
+                $prefix = $ordinal !== '' ? "{$ordinal} call ({$channelLabel})" : $channelLabel;
+                $description = "{$prefix} — {$outcome}" . ($note !== '' ? ": {$note}" : '');
+            } else {
+                $description = 'Initiated a phone call';
+            }
         } elseif ($action === 'whatsapp') {
             $description = 'Initiated a WhatsApp chat';
         }
 
-        $this->logActivity($lead, $action, $description);
+        $this->logActivity(
+            $lead,
+            $action,
+            $description,
+            $outcome !== '' ? $channel : null,
+            $outcome !== '' ? $outcome : null
+        );
 
         return response()->json(['success' => true]);
     }
