@@ -67,6 +67,14 @@ class EmailLogService
      */
     public function senderFor(Mailable $mailable): array
     {
+        if (property_exists($mailable, 'fromOverride') && is_array($mailable->fromOverride) && ! empty($mailable->fromOverride['address'])) {
+            return [
+                'address' => (string) $mailable->fromOverride['address'],
+                'name' => (string) ($mailable->fromOverride['name'] ?? config('mail.from.name')),
+                'reply_to' => isset($mailable->fromOverride['reply_to']) ? (string) $mailable->fromOverride['reply_to'] : null,
+            ];
+        }
+
         // A From that differs from the authenticated mailbox risks Hostinger rejection and spam filtering.
         if ($this->mailer($mailable) === 'marketing_smtp') {
             $from = (array) config('mail.marketing_from', []);
@@ -86,9 +94,11 @@ class EmailLogService
     }
 
     /** Pass the logged address here so the envelope stays inspectable before delivery. */
-    public function deliver(Mailable $mailable, ?string $address = null, ?string $name = null): void
+    public function deliver(Mailable $mailable, ?string $address = null, ?string $name = null, ?\App\Models\EmailMailbox $mailbox = null): void
     {
-        $mailer = Mail::mailer($this->mailer($mailable));
+        $mailer = $mailbox
+            ? Mail::build($mailbox->smtpConfig())
+            : Mail::mailer($this->mailer($mailable));
 
         if ($address !== null && $address !== '') {
             $mailer = $mailer->to($address, $name);

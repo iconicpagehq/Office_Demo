@@ -18,12 +18,13 @@ class MarketingTestMail extends Mailable
         public string $toAddress,
         public string $renderedSubject,
         public string $renderedHtml,
+        public ?array $fromOverride = null,
     ) {
     }
 
     public function envelope(): Envelope
     {
-        $from = (array) config('mail.marketing_from');
+        $from = $this->fromOverride ?: (array) config('mail.marketing_from');
 
         return new Envelope(
             from: new Address($from['address'], $from['name']),

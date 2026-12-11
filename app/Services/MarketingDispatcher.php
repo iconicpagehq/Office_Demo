@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Mail\MarketingCampaignMail;
+use App\Models\EmailMailbox;
 use App\Models\LeadActivity;
 use App\Models\MarketingCampaign;
 use App\Models\MarketingCampaignRecipient;
@@ -79,10 +80,17 @@ class MarketingDispatcher
                 $row->saveQuietly();
             }
 
-            $mailable = new MarketingCampaignMail($row, $rendered['subject'], $rendered['html'], $unsubscribeUrl);
+            $mailbox = EmailMailbox::connectedForUser($campaign->created_by);
+            $fromOverride = $mailbox ? [
+                'address' => $mailbox->email,
+                'name' => $mailbox->user?->name ?: (string) config('mail.marketing_from.name', config('app.name')),
+                'reply_to' => $mailbox->email,
+            ] : null;
+
+            $mailable = new MarketingCampaignMail($row, $rendered['subject'], $rendered['html'], $unsubscribeUrl, $fromOverride);
 
             try {
-                $this->transport->deliver($mailable);
+                $this->transport->deliver($mailable, mailbox: $mailbox);
                 $row->markSent();
                 $result['sent']++;
 
