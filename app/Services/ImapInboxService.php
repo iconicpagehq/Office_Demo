@@ -502,17 +502,26 @@ class ImapInboxService
             }
 
             $cleanBody = $this->extractReadableText($bodyBlock);
-            $snippet = mb_strimwidth(preg_replace('/\s+/', ' ', trim($cleanBody)) ?? '', 0, 220, '…');
+            $cleanBody = $this->sanitizeUtf8($cleanBody);
+            $snippet = $this->sanitizeUtf8(
+                mb_strimwidth(preg_replace('/\s+/', ' ', trim($cleanBody)) ?? '', 0, 220, '…', 'UTF-8')
+            );
+
+            $fromName = $fromName !== null ? $this->sanitizeUtf8($fromName) : null;
+            $fromEmail = $fromEmail !== null ? $this->sanitizeUtf8($fromEmail) : null;
+            $toEmail = isset($headers['to']) ? $this->sanitizeUtf8($this->decodeMimeHeader($headers['to'])) : null;
+            $subject = $this->sanitizeUtf8($subject);
+            $messageId = isset($headers['message-id']) ? $this->sanitizeUtf8(trim($headers['message-id'])) : null;
 
             $messages[] = [
                 'uid' => $uid,
-                'message_id' => isset($headers['message-id']) ? mb_substr(trim($headers['message-id']), 0, 250) : null,
-                'from_name' => $fromName ? mb_substr($fromName, 0, 250) : null,
-                'from_email' => $fromEmail ? mb_substr($fromEmail, 0, 250) : null,
-                'to_email' => isset($headers['to']) ? mb_substr($this->decodeMimeHeader($headers['to']), 0, 250) : null,
-                'subject' => mb_substr($subject, 0, 490),
+                'message_id' => $messageId ? mb_substr($messageId, 0, 250, 'UTF-8') : null,
+                'from_name' => $fromName ? mb_substr($fromName, 0, 250, 'UTF-8') : null,
+                'from_email' => $fromEmail ? mb_substr($fromEmail, 0, 250, 'UTF-8') : null,
+                'to_email' => $toEmail ? mb_substr($toEmail, 0, 250, 'UTF-8') : null,
+                'subject' => mb_substr($subject, 0, 490, 'UTF-8'),
                 'snippet' => $snippet,
-                'body_text' => mb_substr($cleanBody, 0, 12000),
+                'body_text' => mb_substr($cleanBody, 0, 12000, 'UTF-8'),
                 'sent_at' => $sentAt ?? now(),
                 'is_read' => $isRead,
                 'has_unsubscribe' => ! empty($headers['list-unsubscribe']),
@@ -550,16 +559,19 @@ class ImapInboxService
         if (function_exists('iconv_mime_decode')) {
             $decoded = @iconv_mime_decode($value, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
             if (is_string($decoded) && $decoded !== '') {
-                return trim($decoded);
+                return trim($this->sanitizeUtf8($decoded));
             }
         }
 
-        return trim(preg_replace_callback('/=\?([^?]+)\?([BQ])\?([^?]*)\?=/i', function ($m) {
+        $decoded = trim(preg_replace_callback('/=\?([^?]+)\?([BQ])\?([^?]*)\?=/i', function ($m) {
             $enc = strtoupper($m[2]);
+            $charset = trim($m[1]);
             $data = $enc === 'B' ? base64_decode($m[3], true) : quoted_printable_decode(str_replace('_', ' ', $m[3]));
 
-            return is_string($data) ? $data : $m[0];
+            return is_string($data) ? $this->sanitizeUtf8($data, $charset) : $m[0];
         }, $value) ?? $value);
+
+        return $this->sanitizeUtf8($decoded);
     }
 
     /**
@@ -584,15 +596,30 @@ class ImapInboxService
     private function extractReadableText(string $rawBody): string
     {
         $text = $rawBody;
+        $charset = null;
 
         // If multipart, prefer text/plain section if present
-        if (preg_match('/Content-Type:\s*text\/plain[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n(.*?)(?:\r?\n--|\z)/is', $rawBody, $m)) {
-            $text = $m[1];
+        if (preg_match('/Content-Type:\s*text\/plain([^\r\n]*)\r?\n((?:[^\r\n]+\r?\n)*)\r?\n(.*?)(?:\r?\n--|\z)/is', $rawBody, $m)) {
+            $partHeaders = $m[1]."\n".$m[2];
+            $text = $m[3];
+            if (preg_match('/charset=["\']?([A-Za-z0-9._-]+)["\']?/i', $partHeaders, $cm)) {
+                $charset = trim($cm[1]);
+            }
+            if (preg_match('/Content-Transfer-Encoding:\s*base64\b/i', $partHeaders)) {
+                $decoded = base64_decode(preg_replace('/\s+/', '', $text) ?? '', true);
+                if (is_string($decoded) && $decoded !== '') {
+                    $text = $decoded;
+                }
+            }
+        } elseif (preg_match('/charset=["\']?([A-Za-z0-9._-]+)["\']?/i', substr($rawBody, 0, 1024), $cm)) {
+            $charset = trim($cm[1]);
         }
 
         if (preg_match('/=[0-9A-F]{2}/i', $text)) {
             $text = quoted_printable_decode($text);
         }
+
+        $text = $this->sanitizeUtf8($text, $charset);
 
         // Strip HTML tags & style/script blocks cleanly
         $text = preg_replace('/<(style|script)[^>]*>.*?<\/\1>/is', ' ', $text) ?? $text;
@@ -600,14 +627,68 @@ class ImapInboxService
         $text = preg_replace('/[ \t]+/', ' ', $text) ?? $text;
         $text = preg_replace('/\r?\n{3,}/', "\n\n", $text) ?? $text;
 
-        return trim($text);
+        return $this->sanitizeUtf8(trim($text));
+    }
+
+    private function sanitizeUtf8(string $value, ?string $declaredCharset = null): string
+    {
+        if ($value === '') {
+            return '';
+        }
+
+        if ($declaredCharset !== null) {
+            $cleanedCharset = preg_replace('/^3D/i', '', trim($declaredCharset)) ?? trim($declaredCharset);
+            $upper = strtoupper($cleanedCharset);
+            if ($upper !== '' && $upper !== 'UTF-8' && $upper !== 'UTF8' && $upper !== 'US-ASCII') {
+                static $supportedEncodings = null;
+                if ($supportedEncodings === null) {
+                    $supportedEncodings = [];
+                    foreach (mb_list_encodings() as $enc) {
+                        $supportedEncodings[strtoupper($enc)] = $enc;
+                        foreach (mb_encoding_aliases($enc) as $alias) {
+                            $supportedEncodings[strtoupper($alias)] = $enc;
+                        }
+                    }
+                }
+                if (isset($supportedEncodings[$upper])) {
+                    try {
+                        $converted = mb_convert_encoding($value, 'UTF-8', $supportedEncodings[$upper]);
+                        if (is_string($converted) && $converted !== '' && mb_check_encoding($converted, 'UTF-8')) {
+                            $value = $converted;
+                        }
+                    } catch (\Throwable) {
+                    }
+                }
+            }
+        }
+
+        if (! mb_check_encoding($value, 'UTF-8')) {
+            // Strip partial trailing multi-byte bytes if truncated mid-char, or convert legacy ISO-8859-1/Windows-1252
+            $detected = @mb_detect_encoding($value, ['UTF-8', 'Windows-1252', 'ISO-8859-1'], true);
+            if ($detected && $detected !== 'UTF-8') {
+                $converted = @mb_convert_encoding($value, 'UTF-8', $detected);
+                if (is_string($converted)) {
+                    $value = $converted;
+                }
+            }
+            if (! mb_check_encoding($value, 'UTF-8')) {
+                $value = mb_scrub($value, 'UTF-8');
+            }
+            if (! mb_check_encoding($value, 'UTF-8')) {
+                $cleaned = @iconv('UTF-8', 'UTF-8//IGNORE', $value);
+                $value = is_string($cleaned) ? $cleaned : '';
+            }
+        }
+
+        // Remove control bytes other than tab, LF, CR
+        return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $value) ?? $value;
     }
 
     private function makeSummary(array $msg, string $fallback): string
     {
         $snippet = trim((string) ($msg['snippet'] ?? ''));
         if ($snippet !== '') {
-            return mb_strimwidth($snippet, 0, 140, '…');
+            return $this->sanitizeUtf8(mb_strimwidth($snippet, 0, 140, '…', 'UTF-8'));
         }
 
         return $fallback;
@@ -615,6 +696,7 @@ class ImapInboxService
 
     private function friendlyError(string $raw, string $host): string
     {
+        $raw = $this->sanitizeUtf8($raw);
         $lower = strtolower($raw);
         if (str_contains($lower, 'authentication failed') || str_contains($lower, 'invalid credentials')) {
             return 'Authentication failed. Make sure you pasted a valid 16-character App Password (not your normal login password) and IMAP is enabled.';
