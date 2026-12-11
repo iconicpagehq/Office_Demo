@@ -62,6 +62,8 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
         ->middleware('permission:leads.create');
     Route::delete('lead-sheets/{leadSheet}', [\App\Http\Controllers\Api\LeadSheetController::class, 'destroy'])
         ->middleware('permission:leads.delete');
+    Route::get('lead-sheets/{sheetKey}/dashboard', [\App\Http\Controllers\Api\LeadSheetController::class, 'sheetDashboard'])
+        ->middleware('permission:leads.view');
     Route::get('leads/team-dashboard', [\App\Http\Controllers\Api\LeadSheetController::class, 'teamDashboard'])
         ->middleware('permission:leads.view');
 

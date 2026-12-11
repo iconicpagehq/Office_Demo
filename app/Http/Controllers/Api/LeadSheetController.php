@@ -765,4 +765,232 @@ class LeadSheetController extends BaseApiController
 
         return array_slice(array_values(array_unique($insights)), 0, 4);
     }
+
+    /**
+     * Per-sheet smart briefing, KPIs, overdue/due follow-ups, uncontacted leads, and stage counts.
+     */
+    public function sheetDashboard(Request $request, string $sheetKey)
+    {
+        $this->authorize('viewAny', Lead::class);
+        $user = $request->user();
+
+        $isVirtual = $sheetKey === 'unassigned';
+        $sheet = null;
+        if (! $isVirtual) {
+            if (! ctype_digit($sheetKey)) {
+                abort(404, 'Lead sheet not found.');
+            }
+            $sheet = LeadSheet::with(['assignees:id,name,avatar'])->findOrFail((int) $sheetKey);
+        }
+
+        $baseLeads = Lead::query()
+            ->applyDataScope($user, 'leads')
+            ->when(
+                $isVirtual,
+                fn ($q) => $q->whereNull('leads.lead_sheet_id'),
+                fn ($q) => $q->where('leads.lead_sheet_id', $sheet->id)
+            );
+
+        // 1. Stage counts
+        $rawCounts = (clone $baseLeads)
+            ->select('status', DB::raw('COUNT(*) as cnt'))
+            ->groupBy('status')
+            ->pluck('cnt', 'status')
+            ->all();
+
+        $byStatus = [];
+        $total = 0;
+        foreach (array_keys(self::STATUS_META) as $st) {
+            $cnt = (int) ($rawCounts[$st] ?? 0);
+            $byStatus[$st] = $cnt;
+            $total += $cnt;
+        }
+
+        $wonTotal = $byStatus['won'] + $byStatus['converted'];
+        $openTotal = max(0, $total - $wonTotal - $byStatus['lost']);
+        $hotWarm = $byStatus['interested'] + $byStatus['qualified'];
+        $neverCalled = $byStatus['new'];
+        $contactedCount = $total - $byStatus['new'];
+
+        $now = Carbon::now();
+        $todayStart = $now->copy()->startOfDay();
+        $todayEnd = $now->copy()->endOfDay();
+        $weekStart = $now->copy()->startOfWeek();
+        $monthStart = $now->copy()->startOfMonth();
+
+        $wonThisMonth = (clone $baseLeads)
+            ->whereIn('status', ['won', 'converted'])
+            ->where('updated_at', '>=', $monthStart)
+            ->count();
+
+        $contactedThisWeek = (clone $baseLeads)
+            ->where('status', '!=', 'new')
+            ->where('updated_at', '>=', $weekStart)
+            ->count();
+
+        // 2. Follow-ups for leads inside this sheet
+        $leadIdsSub = (clone $baseLeads)->select('leads.id');
+
+        $overdueCount = LeadFollowup::query()
+            ->whereIn('lead_id', $leadIdsSub)
+            ->where('status', 'pending')
+            ->where('followup_date', '<', $now)
+            ->count();
+
+        $dueTodayCount = LeadFollowup::query()
+            ->whereIn('lead_id', $leadIdsSub)
+            ->where('status', 'pending')
+            ->whereBetween('followup_date', [$todayStart, $todayEnd])
+            ->count();
+
+        $overdueFollowups = LeadFollowup::query()
+            ->with(['lead:id,name,phone,company,status'])
+            ->whereIn('lead_id', $leadIdsSub)
+            ->where('status', 'pending')
+            ->where('followup_date', '<', $now)
+            ->orderBy('followup_date')
+            ->limit(15)
+            ->get()
+            ->map(function (LeadFollowup $f) use ($now) {
+                $dt = Carbon::parse($f->followup_date);
+                $daysLate = max(0, (int) $dt->startOfDay()->diffInDays($now->copy()->startOfDay()));
+
+                return [
+                    'id' => $f->id,
+                    'lead_id' => $f->lead_id,
+                    'lead_name' => $f->lead?->name ?? 'Lead #' . $f->lead_id,
+                    'phone' => $f->lead?->phone,
+                    'lead_status' => $f->lead?->status ?? 'new',
+                    'followup_type' => $f->followup_type,
+                    'followup_date' => $dt->format('j M'),
+                    'days_late' => $daysLate,
+                    'notes' => $f->agenda ?: $f->description ?: 'Call now and update the sheet',
+                ];
+            })->values()->all();
+
+        $dueTodayFollowups = LeadFollowup::query()
+            ->with(['lead:id,name,phone,company,status'])
+            ->whereIn('lead_id', $leadIdsSub)
+            ->where('status', 'pending')
+            ->whereBetween('followup_date', [$todayStart, $todayEnd])
+            ->orderBy('followup_date')
+            ->limit(15)
+            ->get()
+            ->map(fn (LeadFollowup $f) => [
+                'id' => $f->id,
+                'lead_id' => $f->lead_id,
+                'lead_name' => $f->lead?->name ?? 'Lead #' . $f->lead_id,
+                'phone' => $f->lead?->phone,
+                'lead_status' => $f->lead?->status ?? 'new',
+                'followup_type' => $f->followup_type,
+                'followup_time' => Carbon::parse($f->followup_date)->format('h:i A'),
+                'notes' => $f->agenda ?: $f->description ?: 'Scheduled for today',
+            ])->values()->all();
+
+        $completedFollowups = LeadFollowup::query()
+            ->with(['lead:id,name,phone,company,status'])
+            ->whereIn('lead_id', $leadIdsSub)
+            ->where('status', 'completed')
+            ->orderByDesc('updated_at')
+            ->limit(10)
+            ->get()
+            ->map(fn (LeadFollowup $f) => [
+                'id' => $f->id,
+                'lead_id' => $f->lead_id,
+                'lead_name' => $f->lead?->name ?? 'Lead #' . $f->lead_id,
+                'phone' => $f->lead?->phone,
+                'lead_status' => $f->lead?->status ?? 'contacted',
+                'followup_type' => $f->followup_type,
+                'completed_human' => optional($f->updated_at)->diffForHumans() ?? '',
+                'notes' => $f->outcome ?: $f->notes ?: 'Follow-up completed — open lead to review or add notes',
+            ])->values()->all();
+
+        // 3. Not called yet (status = new)
+        $notCalledLeads = (clone $baseLeads)
+            ->where('status', 'new')
+            ->orderBy('created_at')
+            ->limit(15)
+            ->get(['id', 'name', 'phone', 'company', 'status', 'created_at'])
+            ->map(function (Lead $lead) use ($now) {
+                $daysAgo = max(0, (int) Carbon::parse($lead->created_at)->startOfDay()->diffInDays($now->copy()->startOfDay()));
+
+                return [
+                    'id' => $lead->id,
+                    'name' => $lead->name,
+                    'phone' => $lead->phone,
+                    'company' => $lead->company,
+                    'status' => $lead->status,
+                    'days_ago' => $daysAgo,
+                ];
+            })->values()->all();
+
+        // 4. Smart briefing bullets
+        $briefing = [];
+        foreach (array_slice($overdueFollowups, 0, 2) as $item) {
+            $lateStr = $item['days_late'] > 0 ? "overdue by {$item['days_late']} day" . ($item['days_late'] === 1 ? '' : 's') : 'overdue today';
+            $briefing[] = "Call {$item['lead_name']} now — follow-up {$lateStr}.";
+        }
+        foreach (array_slice($dueTodayFollowups, 0, 2) as $item) {
+            $briefing[] = "Follow up with {$item['lead_name']} today ({$item['followup_type']} at {$item['followup_time']}).";
+        }
+        foreach (array_slice($notCalledLeads, 0, 2) as $item) {
+            $age = $item['days_ago'] > 0 ? "added {$item['days_ago']} day" . ($item['days_ago'] === 1 ? '' : 's') . ' ago' : 'added today';
+            $briefing[] = "Call {$item['name']} today — never called, {$age}.";
+        }
+        $briefing[] = "Sheet focus: {$overdueCount} overdue follow-up(s), {$dueTodayCount} due today, {$neverCalled} uncontacted lead(s).";
+
+        // 5. Stage tabs with color & counts
+        $stages = [];
+        foreach (self::STATUS_META as $key => $meta) {
+            $stages[] = [
+                'key' => $key,
+                'label' => $meta['label'],
+                'color' => $meta['color'],
+                'count' => $byStatus[$key],
+            ];
+        }
+
+        return $this->sendResponse([
+            'sheet' => $isVirtual ? [
+                'id' => 'unassigned',
+                'name' => 'General / Unsorted Leads',
+                'category' => 'general',
+                'color' => '#002e79',
+                'description' => 'Leads not yet assigned to a dedicated sheet.',
+                'is_virtual' => true,
+                'assignees' => [],
+            ] : [
+                'id' => $sheet->id,
+                'name' => $sheet->name,
+                'category' => $sheet->category,
+                'color' => $sheet->color,
+                'description' => $sheet->description,
+                'is_virtual' => false,
+                'assignees' => $sheet->assignees->map(fn (User $u) => [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'avatar' => $u->avatar,
+                ])->values(),
+            ],
+            'kpis' => [
+                'overdue_followups' => $overdueCount,
+                'due_today' => $dueTodayCount,
+                'hot_warm' => $hotWarm,
+                'qualified' => $byStatus['qualified'],
+                'never_called' => $neverCalled,
+                'contacted' => $contactedCount,
+                'contacted_this_week' => $contactedThisWeek,
+                'won' => $wonTotal,
+                'won_this_month' => $wonThisMonth,
+                'open' => $openTotal,
+                'total' => $total,
+            ],
+            'briefing' => $briefing,
+            'overdue_followups' => $overdueFollowups,
+            'due_today_followups' => $dueTodayFollowups,
+            'completed_followups' => $completedFollowups,
+            'not_called_leads' => $notCalledLeads,
+            'stages' => $stages,
+        ], 'Sheet dashboard loaded.');
+    }
 }
