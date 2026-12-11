@@ -69,6 +69,20 @@ class LeadController extends BaseApiController
             }
         }
 
+        if ($request->filled('date')) {
+            $date = (string) $request->query('date');
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                $query->whereDate('leads.created_at', $date);
+            }
+        }
+
+        $quick = (string) $request->query('quick', '');
+        if ($quick === 'hot') {
+            $query->whereIn('leads.status', ['interested', 'qualified']);
+        } elseif ($quick === 'this_month') {
+            $query->where('leads.created_at', '>=', now()->startOfMonth());
+        }
+
         if ($unusableSegment) {
             $query->whereRaw('1 = 0');
         }
@@ -83,15 +97,18 @@ class LeadController extends BaseApiController
     {
         $this->authorize('viewAny', Lead::class);
 
+        $perPage = min(100, max(1, (int) $request->integer('per_page', 15)));
+
         $query = $this->buildFilteredQuery($request, $resolver)
             ->with(['creator', 'assignedUser', 'sheet'])
             ->withCount([
                 'notes',
+                'activities as calls_count' => fn ($q) => $q->where('activity_type', 'call'),
                 'pendingFollowups as pending_followups_count',
                 'followups as overdue_followups_count' => fn ($q) => $q->where('status', 'pending')->where('followup_date', '<', now()),
             ]);
 
-        $leads = $query->latest()->paginate(15)->withQueryString();
+        $leads = $query->latest()->paginate($perPage)->withQueryString();
 
         return $this->sendResponse(
             LeadResource::collection($leads)->response()->getData(true),

@@ -55,6 +55,7 @@ class LeadResource extends JsonResource
             }),
             'extra_fields' => $this->formatted_extra_fields,
             'notes_count' => $this->notes_count ?? 0,
+            'calls_count' => (int) ($this->calls_count ?? 0),
             'pending_followups_count' => $this->pending_followups_count,
             'overdue_followups_count' => $this->overdue_followups_count,
             'deleted_at' => $this->deleted_at,

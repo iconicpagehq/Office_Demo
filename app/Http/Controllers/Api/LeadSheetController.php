@@ -828,6 +828,29 @@ class LeadSheetController extends BaseApiController
             ->where('updated_at', '>=', $weekStart)
             ->count();
 
+        $thisMonthCount = (clone $baseLeads)
+            ->where('created_at', '>=', $monthStart)
+            ->count();
+
+        $dateRows = (clone $baseLeads)
+            ->select(DB::raw('DATE(created_at) as d'), DB::raw('COUNT(*) as cnt'))
+            ->whereNotNull('created_at')
+            ->groupBy(DB::raw('DATE(created_at)'))
+            ->orderBy('d', 'desc')
+            ->limit(24)
+            ->get();
+
+        $dates = $dateRows->map(function ($row) {
+            $dt = Carbon::parse((string) $row->d);
+
+            return [
+                'date' => $dt->toDateString(),
+                'label' => $dt->format('j M'),
+                'day' => $dt->format('D'),
+                'count' => (int) $row->cnt,
+            ];
+        })->values()->all();
+
         // 2. Follow-ups for leads inside this sheet
         $leadIdsSub = (clone $baseLeads)->select('leads.id');
 
@@ -982,9 +1005,11 @@ class LeadSheetController extends BaseApiController
                 'contacted_this_week' => $contactedThisWeek,
                 'won' => $wonTotal,
                 'won_this_month' => $wonThisMonth,
+                'this_month' => $thisMonthCount,
                 'open' => $openTotal,
                 'total' => $total,
             ],
+            'dates' => $dates,
             'briefing' => $briefing,
             'overdue_followups' => $overdueFollowups,
             'due_today_followups' => $dueTodayFollowups,
