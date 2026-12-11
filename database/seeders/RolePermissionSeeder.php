@@ -214,6 +214,7 @@ class RolePermissionSeeder extends Seeder
                 'leads.view',
                 'leads.create',
                 'leads.edit',
+                'leads.convert',
                 'leads.notes.create',
                 'followups.view',
                 'followups.create',
