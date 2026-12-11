@@ -214,6 +214,7 @@ class LeadController extends BaseApiController
         $lead->load([
             'creator',
             'assignedUser',
+            'pendingFollowups',
             'activities.user',
             'followups.user',
             'convertedCustomer',
