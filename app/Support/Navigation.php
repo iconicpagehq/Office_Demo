@@ -72,10 +72,7 @@ final class Navigation
         // must not be able to open it to another department. whatsapp joins it for
         // the same reason: it messages the same leads from the company's own number.
         $module = explode('.', $permission)[0];
-        if (in_array($module, ['email_marketing', 'followup_email'], true)) {
-            return false;
-        }
-        if (in_array($module, ['customers', 'sales_tracking', 'leads', 'followups', 'lead_segments', 'whatsapp'], true)) {
+        if (in_array($module, ['customers', 'sales_tracking', 'leads', 'followups', 'lead_segments', 'email_marketing', 'followup_email', 'whatsapp'], true)) {
             if (! $user->isAdmin() && ! $user->isSales()) {
                 return false;
             }

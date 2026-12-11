@@ -217,6 +217,45 @@ return [
                 ],
 
                 [
+                    'label' => 'Lead Email',
+                    'icon' => 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
+                    'permission' => 'email_marketing.view',
+                    'active' => ['marketing.*'],
+                    'children' => [
+                        [
+                            'label' => 'Dashboard',
+                            'route' => 'marketing.dashboard',
+                            'permission' => 'email_marketing.view',
+                            'active' => ['marketing.dashboard'],
+                        ],
+                        [
+                            'label' => 'Campaigns',
+                            'route' => 'marketing.campaigns.index',
+                            'permission' => 'email_marketing.create',
+                            'active' => ['marketing.campaigns.*'],
+                        ],
+                        [
+                            'label' => 'Reports',
+                            'route' => 'marketing.reports.index',
+                            'permission' => 'email_marketing.reports',
+                            'active' => ['marketing.reports.*'],
+                        ],
+                        [
+                            'label' => 'Email Templates',
+                            'route' => 'marketing.templates.index',
+                            'permission' => 'email_marketing.view',
+                            'active' => ['marketing.templates.*'],
+                        ],
+                        [
+                            'label' => 'Do Not Mail List',
+                            'route' => 'marketing.suppressions.index',
+                            'permission' => 'email_marketing.suppressions.manage',
+                            'active' => ['marketing.suppressions.*'],
+                        ],
+                    ],
+                ],
+
+                [
                     // A leaf into the SPA: no backend route exists for it, and
                     // items with an explicit url skip route resolution entirely.
                     'label' => 'WhatsApp',
