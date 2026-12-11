@@ -170,6 +170,7 @@ class DashboardController extends BaseApiController
         $recentActivities = LeadActivity::has('lead')
             ->with(['lead:id,name,email,company', 'user:id,name'])
             ->whereHas('lead', fn ($q) => $q->applyDataScope($user, 'leads'))
+            ->when(! $user->isAdmin() && ! $user->isManager(), fn ($q) => $q->where('user_id', $user->id))
             ->latest()
             ->take(8)
             ->get();
