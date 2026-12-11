@@ -10,6 +10,7 @@ use App\Models\WaMessage;
 use App\Models\WaSession;
 use App\Support\WaOptOut;
 use App\Support\WaPhone;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -51,7 +52,8 @@ class WaEventProcessor
 
     private function connectionUpdate(array $data): void
     {
-        $session = WaSession::singleton();
+        $sessionKey = (string) ($data['session_key'] ?? 'default');
+        $session = WaSession::forKey($sessionKey);
         $wasConnected = $session->isConnected();
 
         $map = [
@@ -136,19 +138,32 @@ class WaEventProcessor
             return; // no handle, or a group chat: the hub is 1:1 only
         }
 
+        // Only a phone-number JID can be matched to a lead. Baileys 7 can hand
+        // over a privacy id (`…@lid`) when it has no number for the chat; its
+        // digits are not a phone number, so the message is skipped, but loudly:
+        // a customer's message vanishing without a trace is the worst outcome.
+        if (! str_ends_with($jid, '@s.whatsapp.net')) {
+            if (! str_ends_with($jid, '@broadcast') && ! str_ends_with($jid, '@newsletter')) {
+                Log::warning('WhatsApp message skipped: chat has no phone number', [
+                    'jid' => $jid,
+                    'wa_message_id' => $id,
+                    'from_me' => (bool) ($item['from_me'] ?? false),
+                    'push_name' => $item['push_name'] ?? null,
+                ]);
+            }
+
+            return;
+        }
+
         $digits = WaPhone::fromJid($jid);
 
         if ($digits === null) {
             return;
         }
 
-        $text = $item['text'] !== null ? (string) $item['text'] : null;
+        $text = ($item['text'] ?? null) !== null ? (string) $item['text'] : null;
         $type = (string) ($item['type'] ?? 'conversation');
         $pushName = trim((string) ($item['push_name'] ?? '')) ?: null;
-
-        if (! str_ends_with($jid, '@s.whatsapp.net')) {
-            return;
-        }
 
         // WhatsApp re-delivers the same upsert after a reconnect and the gateway
         // replays its queue, so this id arrives more than once. Creating a second

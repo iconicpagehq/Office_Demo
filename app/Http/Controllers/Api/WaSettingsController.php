@@ -45,28 +45,26 @@ class WaSettingsController extends Controller
      */
     public function qr(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('whatsapp.pair'), 403, 'Only the account owner may link a device.');
+        $this->authorize('viewAny', WaSession::class);
+        $sessionKey = $this->resolveSessionKey($request);
 
         try {
-            return response()->json(['success' => true, 'data' => ['qr' => $this->gateway->qr()]]);
+            return response()->json(['success' => true, 'data' => ['qr' => $this->gateway->qr($sessionKey)]]);
         } catch (WhatsappGatewayException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 409);
         }
     }
 
     /**
-     * Ask the gateway to retry now instead of waiting for its backoff timer.
-     *
-     * A 409 rather than a failure: the two reasons this cannot happen — the device
-     * was unlinked from the phone, or the socket is already open — are states the
-     * screen has to show differently.
+     * Ask the gateway to start/retry this user's WhatsApp session (mints a QR if not paired).
      */
     public function reconnect(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('whatsapp.pair'), 403);
+        $this->authorize('viewAny', WaSession::class);
+        $sessionKey = $this->resolveSessionKey($request);
 
         try {
-            $result = $this->gateway->reconnect();
+            $result = $this->gateway->reconnect($sessionKey);
         } catch (WhatsappGatewayException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 503);
         }
@@ -74,30 +72,31 @@ class WaSettingsController extends Controller
         WaConnectionLog::record(
             (string) ($result['state'] ?? 'reconnecting'),
             WaConnectionLog::SOURCE_ACTION,
-            isset($result['error']) ? (string) $result['error'] : 'Reconnect requested from the CRM.',
+            isset($result['error']) ? (string) $result['error'] : 'WhatsApp connect/reconnect requested from the CRM.',
             ['user_id' => $request->user()->id],
         );
 
         $state = $this->state($request);
 
         if (! ($result['ok'] ?? false)) {
-            return response()->json(['success' => false, 'message' => $result['error'] ?? 'The gateway could not reconnect.', 'data' => $state], 409);
+            return response()->json(['success' => false, 'message' => $result['error'] ?? 'The gateway could not connect.', 'data' => $state], 409);
         }
 
-        return response()->json(['success' => true, 'message' => 'Reconnect requested.', 'data' => $state]);
+        return response()->json(['success' => true, 'message' => 'WhatsApp connection started.', 'data' => $state]);
     }
 
     public function logout(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('whatsapp.pair'), 403);
+        $this->authorize('viewAny', WaSession::class);
+        $sessionKey = $this->resolveSessionKey($request);
 
         try {
-            $this->gateway->logout();
+            $this->gateway->logout($sessionKey);
         } catch (WhatsappGatewayException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
-        $session = WaSession::singleton();
+        $session = WaSession::forKey($sessionKey);
         $session->noteState(WaSession::STATE_LOGGED_OUT, [
             'phone' => null,
             'profile_name' => null,
@@ -156,22 +155,28 @@ class WaSettingsController extends Controller
         ]);
     }
 
-    /**
-     * Gateway first, local row second, and never a blend of the two.
-     *
-     * Mixing them would let a stale row answer for a live socket — the screen would
-     * show yesterday's number against today's state.
-     *
-     * @return array<string, mixed>
-     */
-    private function state(Request $request): array
+    private function resolveSessionKey(Request $request): string
     {
-        $gateway = $this->gateway->status();
-        $session = WaSession::singleton();
+        $scope = (string) ($request->input('scope') ?? $request->query('scope') ?? 'personal');
+        if ($scope === 'office') {
+            abort_unless($request->user()->can('whatsapp.pair'), 403, 'Only authorized managers may manage the shared office WhatsApp.');
+            return 'default';
+        }
+
+        return 'user_'.$request->user()->id;
+    }
+
+    private function formatState(string $sessionKey, ?int $userId = null): array
+    {
+        $gateway = $this->gateway->status($sessionKey);
+        $session = $sessionKey === 'default'
+            ? WaSession::singleton()
+            : WaSession::forUser($userId);
         $online = (bool) ($gateway['gateway_online'] ?? false);
         $state = $online ? ($gateway['state'] ?? 'disconnected') : $session->state;
 
         return [
+            'session_key' => $sessionKey,
             'enabled' => (bool) config('whatsapp.enabled'),
             'gateway_online' => $online,
             'connected' => $state === WaSession::STATE_CONNECTED,
@@ -190,7 +195,33 @@ class WaSettingsController extends Controller
             'uptime_seconds' => $gateway['uptime_seconds'] ?? null,
             'last_connected_at' => $gateway['last_connected_at'] ?? optional($session->last_connected_at)->toIso8601String(),
             'last_disconnected_at' => $gateway['last_disconnected_at'] ?? optional($session->last_disconnected_at)->toIso8601String(),
-            'can_pair' => (bool) $request->user()?->can('whatsapp.pair'),
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function state(Request $request): array
+    {
+        $user = $request->user();
+        $personal = $this->formatState('user_'.$user->id, $user->id);
+        $office = $this->formatState('default');
+
+        $usePersonal = in_array($personal['state'], [
+            WaSession::STATE_CONNECTED,
+            WaSession::STATE_PAIRING,
+            WaSession::STATE_CONNECTING,
+            WaSession::STATE_RECONNECTING,
+        ], true);
+
+        $primary = $usePersonal ? $personal : ($office['connected'] ? $office : $personal);
+
+        return array_merge($primary, [
+            'active_scope' => $usePersonal ? 'personal' : ($office['connected'] ? 'office' : 'personal'),
+            'personal' => $personal,
+            'office' => $office,
+            'can_pair' => true,
+            'can_pair_office' => (bool) $user?->can('whatsapp.pair'),
+        ]);
     }
 }

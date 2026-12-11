@@ -55,7 +55,7 @@ class WaDashboardController extends Controller
                     $employeeId,
                     $validated['status'] ?? null,
                 ),
-                'connection' => $this->connection(),
+                'connection' => $this->connection($user->id),
                 'filters' => [
                     'range' => (int) ($validated['range'] ?? 7),
                     'employee_id' => $employeeId,
@@ -79,15 +79,17 @@ class WaDashboardController extends Controller
      *
      * @return array<string, mixed>
      */
-    private function connection(): array
+    private function connection(?int $userId = null): array
     {
+        $sessionKey = WaSession::resolveSessionKeyForUser($userId);
+
         try {
-            $status = $this->gateway->status();
+            $status = $this->gateway->status($sessionKey);
         } catch (WhatsappGatewayException) {
             $status = ['gateway_online' => false];
         }
 
-        $session = WaSession::singleton();
+        $session = WaSession::forKey($sessionKey);
         $online = (bool) ($status['gateway_online'] ?? false);
         $state = $online ? (string) ($status['state'] ?? WaSession::STATE_DISCONNECTED) : $session->state;
 

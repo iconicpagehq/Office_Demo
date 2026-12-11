@@ -16,14 +16,14 @@ class WhatsappGatewayService
     /**
      * @return array{state: string, phone: ?string, qr_available: bool, logged_out: bool, daily_sent: int, daily_cap: int, gateway_online: bool}
      */
-    public function status(): array
+    public function status(string $sessionKey = 'default'): array
     {
         if (! config('whatsapp.enabled')) {
             return $this->disabledStatus();
         }
 
         try {
-            $response = $this->request('get', '/status');
+            $response = $this->request('get', '/status?session_key='.urlencode($sessionKey));
 
             if ($response->failed()) {
                 return $this->offlineStatus();
@@ -59,11 +59,11 @@ class WhatsappGatewayService
         ];
     }
 
-    public function qr(): string
+    public function qr(string $sessionKey = 'default'): string
     {
         $this->assertEnabled();
 
-        $response = $this->requestJson('get', '/qr');
+        $response = $this->requestJson('get', '/qr?session_key='.urlencode($sessionKey));
 
         $qr = (string) ($response['qr'] ?? '');
 
@@ -74,10 +74,10 @@ class WhatsappGatewayService
         return $qr;
     }
 
-    public function logout(): void
+    public function logout(string $sessionKey = 'default'): void
     {
         $this->assertEnabled();
-        $this->requestJson('post', '/logout');
+        $this->requestJson('post', '/logout', ['session_key' => $sessionKey]);
     }
 
     /**
@@ -85,21 +85,22 @@ class WhatsappGatewayService
      *
      * @return array{ok: bool, state: string, error?: string}
      */
-    public function reconnect(): array
+    public function reconnect(string $sessionKey = 'default'): array
     {
         $this->assertEnabled();
 
-        return $this->requestJson('post', '/reconnect');
+        return $this->requestJson('post', '/reconnect', ['session_key' => $sessionKey]);
     }
 
     /**
      * @return array{wa_message_id: ?string, jid: string}
      */
-    public function send(string $digits, string $text): array
+    public function send(string $digits, string $text, string $sessionKey = 'default'): array
     {
         $this->assertEnabled();
 
         $response = $this->requestJson('post', '/send', [
+            'session_key' => $sessionKey,
             'to' => $digits,
             'text' => $text,
         ]);
@@ -113,7 +114,7 @@ class WhatsappGatewayService
     /**
      * @return array{wa_message_id: ?string, jid: string}
      */
-    public function sendMedia(string $digits, string $absolutePath, string $fileName, string $mimeType, string $caption = ''): array
+    public function sendMedia(string $digits, string $absolutePath, string $fileName, string $mimeType, string $caption = '', string $sessionKey = 'default'): array
     {
         $this->assertEnabled();
 
@@ -130,6 +131,7 @@ class WhatsappGatewayService
             ->timeout((int) config('whatsapp.media_timeout', 90))
             ->attach('file', $bytes, $fileName)
             ->post($this->url('/send-media'), [
+                'session_key' => $sessionKey,
                 'to' => $digits,
                 'fileName' => $fileName,
                 'mimetype' => $mimeType,

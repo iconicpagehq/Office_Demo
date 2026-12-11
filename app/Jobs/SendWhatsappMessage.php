@@ -55,6 +55,8 @@ class SendWhatsappMessage implements ShouldQueue
         // and "was this attempt 1 or 4?" is the first thing a stuck send needs.
         $message->increment('attempts');
 
+        $sessionKey = \App\Models\WaSession::resolveSessionKeyForUser($message->sent_by);
+
         $result = $message->hasMedia()
             ? $gateway->sendMedia(
                 $message->phone,
@@ -62,8 +64,9 @@ class SendWhatsappMessage implements ShouldQueue
                 (string) ($message->media_name ?: 'attachment'),
                 (string) ($message->media_mime ?: 'application/octet-stream'),
                 (string) $message->body,
+                $sessionKey,
             )
-            : $gateway->send($message->phone, $message->body);
+            : $gateway->send($message->phone, $message->body, $sessionKey);
 
         $message->forceFill([
             'wa_message_id' => $result['wa_message_id'],

@@ -387,9 +387,9 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
     Route::get('wa/status', [\App\Http\Controllers\Api\WaSettingsController::class, 'status'])
         ->middleware('permission:whatsapp.view');
     Route::get('wa/qr', [\App\Http\Controllers\Api\WaSettingsController::class, 'qr'])
-        ->middleware('permission:whatsapp.pair');
+        ->middleware('permission:whatsapp.view');
     Route::post('wa/logout', [\App\Http\Controllers\Api\WaSettingsController::class, 'logout'])
-        ->middleware('permission:whatsapp.pair');
+        ->middleware('permission:whatsapp.view');
 
     Route::get('wa/templates', [\App\Http\Controllers\Api\WaTemplateController::class, 'index'])
         ->middleware('permission:whatsapp.view');
@@ -433,7 +433,7 @@ Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
     // Connection manager. Reconnect is behind 'pair' rather than 'manage': it is the
     // button that dials WhatsApp as this number.
     Route::post('wa/reconnect', [\App\Http\Controllers\Api\WaSettingsController::class, 'reconnect'])
-        ->middleware('permission:whatsapp.pair');
+        ->middleware('permission:whatsapp.view');
     Route::get('wa/connection-logs', [\App\Http\Controllers\Api\WaSettingsController::class, 'logs'])
         ->middleware('permission:whatsapp.view');
 

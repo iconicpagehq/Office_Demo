@@ -25,6 +25,8 @@ class WaSession extends Model
     public const STATE_ERROR = 'error';
 
     protected $fillable = [
+        'user_id',
+        'session_key',
         'state',
         'phone',
         'profile_name',
@@ -42,11 +44,65 @@ class WaSession extends Model
 
     public static function singleton(): self
     {
-        // forceCreate, not firstOrCreate: `id` is not fillable, so a
-        // mass-assigned create would silently spawn a second row and this
-        // table's whole design is "exactly one row".
-        return static::query()->find(1)
-            ?? static::query()->forceCreate(['id' => 1, 'state' => self::STATE_DISCONNECTED]);
+        return static::query()->where('session_key', 'default')->first()
+            ?? static::query()->find(1)
+            ?? static::query()->forceCreate([
+                'id' => 1,
+                'session_key' => 'default',
+                'state' => self::STATE_DISCONNECTED,
+            ]);
+    }
+
+    public static function forUser(?int $userId): self
+    {
+        if (! $userId) {
+            return static::singleton();
+        }
+
+        $key = 'user_'.$userId;
+
+        return static::query()->where('session_key', $key)->first()
+            ?? static::query()->create([
+                'user_id' => $userId,
+                'session_key' => $key,
+                'state' => self::STATE_DISCONNECTED,
+            ]);
+    }
+
+    public static function forKey(string $sessionKey): self
+    {
+        $clean = trim($sessionKey) !== '' ? trim($sessionKey) : 'default';
+
+        if ($clean === 'default') {
+            return static::singleton();
+        }
+
+        $userId = null;
+        if (str_starts_with($clean, 'user_') && ctype_digit(substr($clean, 5))) {
+            $userId = (int) substr($clean, 5);
+        }
+
+        return static::query()->where('session_key', $clean)->first()
+            ?? static::query()->create([
+                'user_id' => $userId,
+                'session_key' => $clean,
+                'state' => self::STATE_DISCONNECTED,
+            ]);
+    }
+
+    public static function resolveSessionKeyForUser(?int $userId): string
+    {
+        if ($userId) {
+            $personal = static::query()
+                ->where('user_id', $userId)
+                ->where('state', self::STATE_CONNECTED)
+                ->first();
+            if ($personal) {
+                return (string) $personal->session_key;
+            }
+        }
+
+        return 'default';
     }
 
     public function isConnected(): bool
