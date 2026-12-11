@@ -47,6 +47,8 @@ class WhatsappOutboundService
         }
 
         $message = WaMessage::create([
+            'session_key' => \App\Models\WaSession::resolveSessionKeyForUser($userId),
+            'owner_user_id' => $userId,
             'lead_id' => $lead->id,
             'direction' => WaMessage::DIRECTION_OUT,
             'message_type' => WaMessage::TYPE_TEXT,
@@ -97,7 +99,12 @@ class WhatsappOutboundService
             return null;
         }
 
+        $ownerId = $conversation->owner_user_id ?? $userId;
+        $sessionKey = $conversation->session_key ?: \App\Models\WaSession::resolveSessionKeyForUser($ownerId);
+
         $message = WaMessage::create([
+            'session_key' => $sessionKey,
+            'owner_user_id' => $ownerId,
             'conversation_id' => $conversation->id,
             'lead_id' => $conversation->lead_id,
             'direction' => WaMessage::DIRECTION_OUT,
@@ -135,7 +142,12 @@ class WhatsappOutboundService
         $attachment = WaAttachment::store($file, 'wa/conv/'.$conversation->id);
         $caption = Str::limit(trim($caption), 1024, '');
 
+        $ownerId = $conversation->owner_user_id ?? $userId;
+        $sessionKey = $conversation->session_key ?: \App\Models\WaSession::resolveSessionKeyForUser($ownerId);
+
         $message = WaMessage::create([
+            'session_key' => $sessionKey,
+            'owner_user_id' => $ownerId,
             'conversation_id' => $conversation->id,
             'lead_id' => $conversation->lead_id,
             'direction' => WaMessage::DIRECTION_OUT,

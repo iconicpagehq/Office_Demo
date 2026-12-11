@@ -40,7 +40,10 @@ class WaLeadWhatsappController extends Controller
             ], 422);
         }
 
+        $user = $request->user();
         $message = WaMessage::create([
+            'session_key' => \App\Models\WaSession::resolveSessionKeyForUser($user->id),
+            'owner_user_id' => $user->id,
             'lead_id' => $lead->id,
             'direction' => WaMessage::DIRECTION_OUT,
             'message_type' => WaMessage::TYPE_TEXT,
@@ -115,7 +118,10 @@ class WaLeadWhatsappController extends Controller
         $stored = $file->storeAs("wa/{$lead->id}", Str::random(20).'-'.$name, 'local');
         $caption = trim((string) ($validated['caption'] ?? ''));
 
+        $user = $request->user();
         $message = WaMessage::create([
+            'session_key' => \App\Models\WaSession::resolveSessionKeyForUser($user->id),
+            'owner_user_id' => $user->id,
             'lead_id' => $lead->id,
             'direction' => WaMessage::DIRECTION_OUT,
             'message_type' => WaMessage::typeForMedia((string) $file->getMimeType()),
@@ -158,8 +164,19 @@ class WaLeadWhatsappController extends Controller
     {
         $this->authorize('view', $lead);
 
+        $user = $request->user();
+        $userSessionKey = 'user_'.$user->id;
+
         $rows = WaMessage::query()
             ->where('lead_id', $lead->id)
+            ->where(function ($q) use ($user, $userSessionKey): void {
+                $q->where('owner_user_id', $user->id)
+                    ->orWhere('session_key', $userSessionKey)
+                    ->orWhere(function ($legacy) use ($user): void {
+                        $legacy->whereNull('owner_user_id')
+                            ->where('sent_by', $user->id);
+                    });
+            })
             ->orderByDesc('id')
             ->limit(200)
             ->get()

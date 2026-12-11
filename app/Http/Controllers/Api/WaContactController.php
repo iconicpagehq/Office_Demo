@@ -245,17 +245,10 @@ class WaContactController extends Controller
             return;
         }
 
-        if ($user->can('whatsapp.manage')) {
-            return;
-        }
-
         $threadIds = WaConversation::query()->visibleTo($user)
             ->whereNotNull('contact_id')->select('contact_id');
-        $leadIds = Lead::query()->applyDataScope($user, 'leads')->select('id');
 
-        $query->where(function (Builder $w) use ($threadIds, $leadIds): void {
-            $w->whereIn('id', $threadIds)->orWhereIn('lead_id', $leadIds);
-        });
+        $query->whereIn('id', $threadIds);
     }
 
     private function present(WaContact $contact): array    {

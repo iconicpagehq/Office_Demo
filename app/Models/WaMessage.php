@@ -70,6 +70,8 @@ class WaMessage extends Model
     ];
 
     protected $fillable = [
+        'session_key',
+        'owner_user_id',
         'conversation_id',
         'lead_id',
         'invoice_id',

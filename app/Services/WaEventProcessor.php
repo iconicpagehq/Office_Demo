@@ -124,12 +124,17 @@ class WaEventProcessor
 
     private function messagesUpsert(array $data): void
     {
+        $sessionKey = (string) ($data['session_key'] ?? 'default');
+        if ($sessionKey === '') {
+            $sessionKey = 'default';
+        }
+
         foreach ((array) ($data['messages'] ?? []) as $item) {
-            $this->storeUpsertedMessage((array) $item);
+            $this->storeUpsertedMessage((array) $item, $sessionKey);
         }
     }
 
-    private function storeUpsertedMessage(array $item): void
+    private function storeUpsertedMessage(array $item, string $sessionKey = 'default'): void
     {
         $id = (string) ($item['id'] ?? '');
         $jid = (string) ($item['remote_jid'] ?? '');
@@ -174,7 +179,7 @@ class WaEventProcessor
         }
 
         if ($item['from_me']) {
-            $this->recordOwnMessage($id, $digits, $jid, $text, $type, $item, $pushName);
+            $this->recordOwnMessage($id, $digits, $jid, $text, $type, $item, $pushName, $sessionKey);
 
             return;
         }
@@ -187,8 +192,11 @@ class WaEventProcessor
 
         $lead = $this->threads->matchLead($digits);
         $customer = $lead === null ? $this->threads->matchCustomer($digits) : null;
+        $waSession = WaSession::forKey($sessionKey);
 
         $message = WaMessage::query()->create([
+            'session_key' => $sessionKey,
+            'owner_user_id' => $waSession->user_id,
             'lead_id' => $lead?->id,
             'direction' => WaMessage::DIRECTION_IN,
             'message_type' => WaMessage::typeFromPayloadKey($type),
@@ -339,7 +347,7 @@ class WaEventProcessor
      * phone app itself). The lead-screen path already has a queued row waiting
      * for its id; anything else starts a fresh out row here.
      */
-    private function recordOwnMessage(string $id, string $digits, string $jid, ?string $text, string $type, array $item, ?string $pushName): void
+    private function recordOwnMessage(string $id, string $digits, string $jid, ?string $text, string $type, array $item, ?string $pushName, string $sessionKey = 'default'): void
     {
         $existing = WaMessage::query()->where('wa_message_id', $id)->first();
 
@@ -387,7 +395,11 @@ class WaEventProcessor
             return;
         }
 
+        $waSession = WaSession::forKey($sessionKey);
+
         $message = WaMessage::query()->create([
+            'session_key' => $sessionKey,
+            'owner_user_id' => $waSession->user_id,
             'lead_id' => $this->threads->matchLead($digits)?->id,
             'direction' => WaMessage::DIRECTION_OUT,
             'message_type' => WaMessage::typeFromPayloadKey($type),

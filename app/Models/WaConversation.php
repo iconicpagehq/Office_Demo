@@ -42,6 +42,8 @@ class WaConversation extends Model
         'status',
         'priority',
         'unread_count',
+        'session_key',
+        'owner_user_id',
         'last_read_at',
         'last_message_id',
         'last_message_body',
@@ -212,17 +214,20 @@ class WaConversation extends Model
             return $query->whereRaw('1 = 0');
         }
 
-        if ($user->can('whatsapp.manage')) {
-            return $query;
-        }
+        $userSessionKey = 'user_'.$user->id;
 
-        $ownLeads = Lead::query()->applyDataScope($user, 'leads')->select('id');
-
-        return $query->where(function (Builder $w) use ($user, $ownLeads): void {
-            $w->where('assignee_id', $user->id)
-                ->orWhere('created_by', $user->id)
-                ->orWhereNull('assignee_id')
-                ->orWhereIn('lead_id', $ownLeads);
+        // Strict per-user WhatsApp isolation: every person (employee, manager, admin)
+        // only sees chats belonging to their own WhatsApp account, never someone else's.
+        return $query->where(function (Builder $w) use ($user, $userSessionKey): void {
+            $w->where('owner_user_id', $user->id)
+                ->orWhere('session_key', $userSessionKey)
+                ->orWhere(function (Builder $legacy) use ($user): void {
+                    $legacy->whereNull('owner_user_id')
+                        ->where(function (Builder $own) use ($user): void {
+                            $own->where('created_by', $user->id)
+                                ->orWhere('assignee_id', $user->id);
+                        });
+                });
         });
     }
 }

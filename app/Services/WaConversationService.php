@@ -28,7 +28,16 @@ class WaConversationService
      */
     public function resolve(string $digits, array $context = []): WaConversation
     {
-        $existing = WaConversation::query()->where('phone', $digits)->first();
+        $ownerId = $context['owner_user_id'] ?? $context['created_by'] ?? null;
+        $sessionKey = (string) ($context['session_key'] ?? \App\Models\WaSession::resolveSessionKeyForUser($ownerId ? (int) $ownerId : null));
+        if ($sessionKey === '') {
+            $sessionKey = 'default';
+        }
+
+        $existing = WaConversation::query()
+            ->where('session_key', $sessionKey)
+            ->where('phone', $digits)
+            ->first();
 
         if ($existing !== null) {
             return $this->applyContext($existing, $context);
@@ -36,13 +45,17 @@ class WaConversationService
 
         try {
             $conversation = WaConversation::query()->create(array_merge([
+                'session_key' => $sessionKey,
                 'phone' => $digits,
                 'status' => WaConversation::STATUS_OPEN,
             ], array_filter($context, static fn ($value) => $value !== null)));
         } catch (\Illuminate\Database\UniqueConstraintViolationException $race) {
             // Another writer made it between the read and the insert. Theirs wins;
             // the row is identical apart from what we were about to set.
-            $conversation = WaConversation::query()->where('phone', $digits)->first();
+            $conversation = WaConversation::query()
+                ->where('session_key', $sessionKey)
+                ->where('phone', $digits)
+                ->first();
 
             if ($conversation === null) {
                 throw $race;
@@ -107,6 +120,8 @@ class WaConversationService
         $contact = $this->touchContact($digits, $message->jid, $pushName, $lead);
 
         $conversation = $this->resolve($digits, [
+            'session_key' => $message->session_key ?: 'default',
+            'owner_user_id' => $message->owner_user_id ?? $message->sent_by,
             'jid' => $message->jid,
             'lead_id' => $lead?->id,
             'contact_id' => $contact?->id,
