@@ -58,6 +58,20 @@ class LeadResource extends JsonResource
             'calls_count' => (int) ($this->calls_count ?? 0),
             'pending_followups_count' => $this->pending_followups_count,
             'overdue_followups_count' => $this->overdue_followups_count,
+            'next_followup' => $this->whenLoaded('pendingFollowups', function () {
+                $next = $this->pendingFollowups->first();
+                if (! $next) {
+                    return null;
+                }
+
+                return [
+                    'id' => $next->id,
+                    'followup_date' => $next->followup_date?->toIso8601String(),
+                    'followup_type' => $next->followup_type,
+                    'agenda' => $next->agenda,
+                    'is_overdue' => $next->followup_date ? $next->followup_date->isPast() : false,
+                ];
+            }),
             'deleted_at' => $this->deleted_at,
             'status_logs' => $this->whenLoaded('statusLogs'),
             'converted_to_customer_id' => $this->converted_to_customer_id,

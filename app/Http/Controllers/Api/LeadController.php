@@ -100,7 +100,7 @@ class LeadController extends BaseApiController
         $perPage = min(100, max(1, (int) $request->integer('per_page', 15)));
 
         $query = $this->buildFilteredQuery($request, $resolver)
-            ->with(['creator', 'assignedUser', 'sheet'])
+            ->with(['creator', 'assignedUser', 'sheet', 'pendingFollowups'])
             ->withCount([
                 'notes',
                 'activities as calls_count' => fn ($q) => $q->where('activity_type', 'call'),
