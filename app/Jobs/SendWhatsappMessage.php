@@ -104,4 +104,19 @@ class SendWhatsappMessage implements ShouldQueue
 
         app(WaConversationService::class)->refreshSnapshot($message);
     }
+
+    /**
+     * Send immediately inside the current request so interactive CRM messages
+     * never stall waiting for a background queue worker.
+     */
+    public static function dispatchNowSafely(int $waMessageId): ?WaMessage
+    {
+        try {
+            static::dispatchSync($waMessageId);
+        } catch (Throwable $exception) {
+            (new static($waMessageId))->failed($exception);
+        }
+
+        return WaMessage::find($waMessageId);
+    }
 }

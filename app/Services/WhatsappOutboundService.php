@@ -60,7 +60,7 @@ class WhatsappOutboundService
 
         $this->threads->register($message);
 
-        SendWhatsappMessage::dispatch($message->id);
+        $message = SendWhatsappMessage::dispatchNowSafely($message->id) ?? $message;
 
         // user_id is required on the timeline, so an unattended send with no
         // attributable owner leaves the activity to the step log instead.
@@ -119,7 +119,7 @@ class WhatsappOutboundService
 
         $this->threads->register($message);
 
-        SendWhatsappMessage::dispatch($message->id);
+        $message = SendWhatsappMessage::dispatchNowSafely($message->id) ?? $message;
 
         $this->logOnLeadTimeline($message, $body, $userId, $source);
 
@@ -166,7 +166,7 @@ class WhatsappOutboundService
 
         $this->threads->register($message);
 
-        SendWhatsappMessage::dispatch($message->id);
+        $message = SendWhatsappMessage::dispatchNowSafely($message->id) ?? $message;
 
         $this->logOnLeadTimeline($message, $caption === '' ? 'File: '.$attachment['name'] : $caption.' · '.$attachment['name'], $userId, $source);
 
@@ -198,7 +198,7 @@ class WhatsappOutboundService
 
         $this->threads->refreshSnapshot($message);
 
-        SendWhatsappMessage::dispatch($message->id);
+        $message = SendWhatsappMessage::dispatchNowSafely($message->id) ?? $message;
 
         return $message;
     }

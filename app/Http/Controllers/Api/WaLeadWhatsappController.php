@@ -61,7 +61,7 @@ class WaLeadWhatsappController extends Controller
         // agree about what was said even while no worker is running.
         $this->threads->register($message);
 
-        \App\Jobs\SendWhatsappMessage::dispatch($message->id);
+        $message = \App\Jobs\SendWhatsappMessage::dispatchNowSafely($message->id) ?? $message;
 
         LeadActivity::create([
             'lead_id' => $lead->id,
@@ -74,7 +74,7 @@ class WaLeadWhatsappController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => ['id' => $message->id, 'status' => WaMessage::STATUS_QUEUED],
+            'data' => ['id' => $message->id, 'status' => $message->status],
         ], 201);
     }
 
@@ -137,7 +137,7 @@ class WaLeadWhatsappController extends Controller
 
         $this->threads->register($message);
 
-        \App\Jobs\SendWhatsappMessage::dispatch($message->id);
+        $message = \App\Jobs\SendWhatsappMessage::dispatchNowSafely($message->id) ?? $message;
 
         LeadActivity::create([
             'lead_id' => $lead->id,
@@ -152,7 +152,7 @@ class WaLeadWhatsappController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => ['id' => $message->id, 'status' => WaMessage::STATUS_QUEUED],
+            'data' => ['id' => $message->id, 'status' => $message->status],
         ], 201);
     }
 

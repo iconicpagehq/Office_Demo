@@ -78,7 +78,7 @@ class InvoiceWhatsappService
             $conversation->contact->forceFill(['customer_id' => $customerId])->save();
         }
 
-        SendWhatsappMessage::dispatch($message->id);
+        $message = SendWhatsappMessage::dispatchNowSafely($message->id) ?? $message;
 
         return $message;
     }
