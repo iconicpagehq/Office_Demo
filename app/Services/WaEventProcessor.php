@@ -191,13 +191,15 @@ class WaEventProcessor
         }
 
         $lead = $this->threads->matchLead($digits);
-        $customer = $lead === null ? $this->threads->matchCustomer($digits) : null;
+        if ($lead === null) {
+            return;
+        }
         $waSession = WaSession::forKey($sessionKey);
 
         $message = WaMessage::query()->create([
             'session_key' => $sessionKey,
             'owner_user_id' => $waSession->user_id,
-            'lead_id' => $lead?->id,
+            'lead_id' => $lead->id,
             'direction' => WaMessage::DIRECTION_IN,
             'message_type' => WaMessage::typeFromPayloadKey($type),
             'phone' => $digits,
@@ -214,14 +216,10 @@ class WaEventProcessor
 
         $conversation = $this->threads->register($message, $pushName);
 
-        if ($customer !== null) {
-            $conversation->contact?->forceFill(['customer_id' => $customer->id])->save();
-        }
-
         $this->honourOptOut($message, $digits, $lead);
 
         // After the opt-out, so a contact who said STOP is not pinged as a lead.
-        $this->notifications->waMessageReceived($conversation, $message, $lead === null);
+        $this->notifications->waMessageReceived($conversation, $message, false);
     }
 
     /**
@@ -395,12 +393,17 @@ class WaEventProcessor
             return;
         }
 
+        $lead = $this->threads->matchLead($digits);
+        if ($lead === null) {
+            return;
+        }
+
         $waSession = WaSession::forKey($sessionKey);
 
         $message = WaMessage::query()->create([
             'session_key' => $sessionKey,
             'owner_user_id' => $waSession->user_id,
-            'lead_id' => $this->threads->matchLead($digits)?->id,
+            'lead_id' => $lead->id,
             'direction' => WaMessage::DIRECTION_OUT,
             'message_type' => WaMessage::typeFromPayloadKey($type),
             'phone' => $digits,
