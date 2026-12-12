@@ -122,7 +122,7 @@ class RolePermissionSeeder extends Seeder
                 'customers.view', 'customers.create', 'customers.edit', 'customers.delete', 'customers.export',
                 'leads.view', 'leads.create', 'leads.edit', 'leads.delete', 'leads.export', 'leads.reassign', 'leads.import', 'leads.convert', 'leads.notes.create', 'leads.notes.delete',
                 'followups.view', 'followups.create', 'followups.edit', 'followups.delete',
-                'invoices.view', 'invoices.create', 'invoices.edit', 'invoices.export',
+                'invoices.view', 'invoices.create', 'invoices.edit', 'invoices.send', 'invoices.export',
                 'expenses.view', 'expenses.approve',
                 'attendance.view',
                 'leaves.view', 'leaves.approve',
