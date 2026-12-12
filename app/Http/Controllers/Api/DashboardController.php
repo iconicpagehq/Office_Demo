@@ -516,13 +516,13 @@ class DashboardController extends BaseApiController
             ->pluck('total', 'status');
 
         $stageDefs = [
-            ['key' => 'new', 'label' => 'New', 'statuses' => ['new'], 'color' => '#002e79'],
-            ['key' => 'contacted', 'label' => 'Contacted', 'statuses' => ['contacted'], 'color' => '#2563eb'],
-            ['key' => 'follow_up', 'label' => 'Follow Up', 'statuses' => ['follow_up'], 'color' => '#d97706'],
-            ['key' => 'interested', 'label' => 'Interested', 'statuses' => ['interested'], 'color' => '#7c3aed'],
-            ['key' => 'qualified', 'label' => 'Qualified', 'statuses' => ['qualified'], 'color' => '#0891b2'],
-            ['key' => 'converted', 'label' => 'Converted', 'statuses' => ['converted', 'won'], 'color' => '#0b8a62'],
-            ['key' => 'lost', 'label' => 'Lost', 'statuses' => ['lost'], 'color' => '#9ca3af'],
+            ['key' => 'new', 'label' => 'New', 'statuses' => ['new'], 'color' => '#3b82f6'],
+            ['key' => 'contacted', 'label' => 'Contacted', 'statuses' => ['contacted'], 'color' => '#06b6d4'],
+            ['key' => 'follow_up', 'label' => 'Follow Up', 'statuses' => ['follow_up'], 'color' => '#f59e0b'],
+            ['key' => 'interested', 'label' => 'Interested', 'statuses' => ['interested'], 'color' => '#8b5cf6'],
+            ['key' => 'qualified', 'label' => 'Qualified', 'statuses' => ['qualified'], 'color' => '#d946ef'],
+            ['key' => 'converted', 'label' => 'Converted', 'statuses' => ['converted', 'won'], 'color' => '#10b981'],
+            ['key' => 'lost', 'label' => 'Lost', 'statuses' => ['lost'], 'color' => '#f43f5e'],
         ];
 
         $stages = [];

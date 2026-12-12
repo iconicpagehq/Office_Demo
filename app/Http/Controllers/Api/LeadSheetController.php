@@ -15,13 +15,13 @@ use Illuminate\Support\Facades\DB;
 class LeadSheetController extends BaseApiController
 {
     private const STATUS_META = [
-        'new' => ['label' => 'New', 'color' => '#002e79'],
-        'contacted' => ['label' => 'Called', 'color' => '#2563eb'],
-        'follow_up' => ['label' => 'Called not picked', 'color' => '#d97706'],
-        'interested' => ['label' => 'Zoom meet done', 'color' => '#7c3aed'],
-        'qualified' => ['label' => 'Quotation proposal sent', 'color' => '#0891b2'],
+        'new' => ['label' => 'New', 'color' => '#3b82f6'],
+        'contacted' => ['label' => 'Called', 'color' => '#06b6d4'],
+        'follow_up' => ['label' => 'Called not picked', 'color' => '#f59e0b'],
+        'interested' => ['label' => 'Zoom meet done', 'color' => '#8b5cf6'],
+        'qualified' => ['label' => 'Quotation proposal sent', 'color' => '#d946ef'],
         'won' => ['label' => 'Won', 'color' => '#10b981'],
-        'lost' => ['label' => 'Dead', 'color' => '#dc2626'],
+        'lost' => ['label' => 'Dead', 'color' => '#f43f5e'],
     ];
 
     /**

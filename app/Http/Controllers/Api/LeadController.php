@@ -110,6 +110,21 @@ class LeadController extends BaseApiController
 
         $leads = $query->latest()->paginate($perPage)->withQueryString();
 
+        // Latest call outcomes per lead (oldest -> newest, max 3) so the sheet
+        // can colour the attempt circles with the outcome that was logged.
+        $callOutcomes = LeadActivity::query()
+            ->whereIn('lead_id', $leads->getCollection()->pluck('id'))
+            ->where('activity_type', 'call')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get(['id', 'lead_id', 'new_value'])
+            ->groupBy('lead_id')
+            ->map(fn ($items) => $items->take(3)->pluck('new_value')->reverse()->values()->all());
+
+        foreach ($leads as $lead) {
+            $lead->setAttribute('call_outcomes', $callOutcomes->get($lead->id, []));
+        }
+
         return $this->sendResponse(
             LeadResource::collection($leads)->response()->getData(true),
             'Leads retrieved successfully.'
