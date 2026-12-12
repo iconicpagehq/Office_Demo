@@ -93,13 +93,7 @@ class WaSession extends Model
     public static function resolveSessionKeyForUser(?int $userId): string
     {
         if ($userId) {
-            $personal = static::query()
-                ->where('user_id', $userId)
-                ->where('state', self::STATE_CONNECTED)
-                ->first();
-            if ($personal) {
-                return (string) $personal->session_key;
-            }
+            return 'user_'.$userId;
         }
 
         return 'default';

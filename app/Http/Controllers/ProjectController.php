@@ -240,7 +240,7 @@ class ProjectController extends Controller
                     ->orWhereRaw('LOWER(department) != ?', ['sales']);
             })
             ->orderBy('name')
-            ->get(['id', 'name', 'department', 'designation']);
+            ->get(['id', 'name', 'avatar', 'department', 'designation']);
 
         return response()->json([
             'success' => true,
@@ -549,6 +549,7 @@ class ProjectController extends Controller
                     'employees' => $employees->map(fn (User $u) => [
                         'id' => $u->id,
                         'name' => $u->name,
+                        'avatar_url' => $u->avatar_url,
                         'department' => $u->department,
                         'designation' => $u->designation,
                     ])->values(),

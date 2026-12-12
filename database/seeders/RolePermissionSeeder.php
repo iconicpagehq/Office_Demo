@@ -179,7 +179,7 @@ class RolePermissionSeeder extends Seeder
                 'reports.performance',
                 'departments.view',
                 // Account management is admin-only: HR can browse the directory.
-                'users.view',
+                'users.view', 'users.create',
                 'payroll.view', 'payroll.create', 'payroll.edit', 'payroll.delete', 'payroll.export',
                 'attendance.view', 'attendance.create', 'attendance.edit', 'attendance.export',
                 'leaves.view', 'leaves.create', 'leaves.edit', 'leaves.approve', 'leaves.settings',
@@ -196,8 +196,8 @@ class RolePermissionSeeder extends Seeder
             $hrRole->syncPermissions(array_merge($selfServicePermissions, [
                 'departments.view',
                 // Account management is admin-only: HR can browse the directory.
-                'users.view',
-                'attendance.view',
+                'users.view', 'users.create',
+                'attendance.view', 'attendance.create', 'attendance.edit',
                 'leaves.view',
                 'holidays.view',
                 // HR reviews employee KYC but does not change the checklist.

@@ -246,7 +246,7 @@ class KycService
 
             case 'identity':
                 return [
-                    'aadhaar_number' => ['required', 'regex:/^[6-9]\d{11}$/'],
+                    'aadhaar_number' => ['required', 'regex:/^[2-9]\d{11}$/'],
                     'pan_number' => ['required', 'regex:/^[A-Z]{5}[0-9]{4}[A-Z]$/'],
                 ];
 
@@ -265,7 +265,7 @@ class KycService
                     'name' => ['required', 'string', 'max:150'],
                     'relationship' => ['required', 'in:'.implode(',', $relations)],
                     'phone' => ['required', 'regex:/^(\+?91[-\s]?)?[6-9]\d{9}$/'],
-                    'alternate_phone' => ['nullable', 'regex:/^(\+?91[-\s]?)?[0-9]\d{9,14}$/'],
+                    'alternate_phone' => ['nullable', 'regex:/^(\+?91[-\s]?)?[6-9]\d{9}$/'],
                     'address' => ['nullable', 'string', 'max:400'],
                 ];
 

@@ -415,12 +415,24 @@ class Lead extends Model
                 $mobile = trim((string) ($input['mobile'] ?? '')) ?: ($this->phone ?: null);
                 $email = trim((string) ($input['email'] ?? '')) ?: (string) ($this->email ?? '');
 
-                $existingByEmail = $email !== ''
+                $existing = $email !== ''
                     ? Customer::query()->whereRaw('LOWER(TRIM(email)) = ?', [strtolower($email)])->first()
                     : null;
 
-                if ($existingByEmail) {
-                    $customer = $existingByEmail;
+                if (! $existing && $mobile !== null && $mobile !== '') {
+                    $digits = preg_replace('/\D+/', '', $mobile);
+                    $tail = strlen($digits) >= 10 ? substr($digits, -10) : $digits;
+                    if (strlen($tail) >= 7) {
+                        $existing = Customer::query()
+                            ->whereNotNull('phone')
+                            ->where('phone', '!=', '')
+                            ->whereRaw("RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', ''), '.', ''), 10) = ?", [$tail])
+                            ->first();
+                    }
+                }
+
+                if ($existing) {
+                    $customer = $existing;
                 } else {
                     $customer = Customer::create([
                         'name' => $contactPerson !== '' ? $contactPerson : $clientName,

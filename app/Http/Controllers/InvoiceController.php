@@ -611,7 +611,7 @@ class InvoiceController extends Controller
         }
 
         try {
-            $log = (new InvoiceEmailService)->queueInvoice($invoice, true, Auth::id());
+            $log = (new InvoiceEmailService)->sendInvoiceDirectly($invoice, true, Auth::id());
         } catch (\Throwable $e) {
             $errMsg = $e->getMessage();
 
@@ -647,16 +647,16 @@ class InvoiceController extends Controller
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Invoice marked as sent. Email queued for ' . $log->recipient_email . '.',
+                'message' => 'Invoice emailed to ' . $log->recipient_email . '.',
                 'data' => ['status' => $invoice->status, 'recipient' => $log->recipient_email],
             ]);
         }
 
         return back()
-            ->with('success', 'Invoice marked as sent. Email queued for ' . $log->recipient_email . '.')
+            ->with('success', 'Invoice emailed to ' . $log->recipient_email . '.')
             ->with('invoice_email_popup', [
                 'type' => 'success',
-                'message' => 'Invoice email queued for ' . $log->recipient_email . '. Delivery happens in the background.',
+                'message' => 'Invoice emailed to ' . $log->recipient_email . '.',
             ]);
     }
 
