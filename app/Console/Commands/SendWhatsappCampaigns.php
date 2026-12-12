@@ -71,13 +71,15 @@ class SendWhatsappCampaigns extends Command
             return self::SUCCESS;
         }
 
-        if (! $this->lineIsUsable($gateway)) {
-            $this->warn('WhatsApp is not connected — campaigns wait for the next tick.');
-
-            return self::SUCCESS;
-        }
-
         foreach ($due as $campaign) {
+            $sessionKey = WaSession::resolveSessionKeyForUser($campaign->created_by);
+
+            if (! $this->lineIsUsable($gateway, $sessionKey)) {
+                $this->warn("Campaign #{$campaign->id}: WhatsApp ({$sessionKey}) is not connected — waiting for the next tick.");
+
+                continue;
+            }
+
             $service->reconcile($campaign);
 
             if ($campaign->refresh()->status !== WaCampaign::STATUS_RUNNING && $campaign->recipients()->pending()->doesntExist()) {
@@ -87,7 +89,7 @@ class SendWhatsappCampaigns extends Command
             $handled = $service->dispatchBatch($campaign);
 
             if ($handled > 0) {
-                $this->line("Campaign #{$campaign->id}: {$handled} recipient(s) queued.");
+                $this->line("Campaign #{$campaign->id}: {$handled} recipient(s) processed.");
             }
         }
 
@@ -99,16 +101,16 @@ class SendWhatsappCampaigns extends Command
      * row only remembers the last state the gateway reported, and a process that
      * died mid-session leaves it saying "connected".
      */
-    private function lineIsUsable(WhatsappGatewayService $gateway): bool
+    private function lineIsUsable(WhatsappGatewayService $gateway, string $sessionKey = 'default'): bool
     {
         try {
-            $status = $gateway->status();
+            $status = $gateway->status($sessionKey);
         } catch (WhatsappGatewayException) {
             return false;
         }
 
         if (! ($status['gateway_online'] ?? false)) {
-            return $this->mirrorIsConnected();
+            return $this->mirrorIsConnected($sessionKey);
         }
 
         $state = (string) ($status['state'] ?? '');
@@ -117,7 +119,7 @@ class SendWhatsappCampaigns extends Command
             WaConnectionLog::record(
                 $state === '' ? 'disconnected' : $state,
                 WaConnectionLog::SOURCE_ERROR,
-                'Campaign tick skipped: the paired number is not connected.',
+                "Campaign tick skipped: WhatsApp ({$sessionKey}) is not connected.",
             );
 
             return false;
@@ -126,8 +128,8 @@ class SendWhatsappCampaigns extends Command
         return true;
     }
 
-    private function mirrorIsConnected(): bool
+    private function mirrorIsConnected(string $sessionKey = 'default'): bool
     {
-        return WaSession::singleton()->isConnected();
+        return WaSession::forKey($sessionKey)->isConnected();
     }
 }
