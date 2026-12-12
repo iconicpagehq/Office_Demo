@@ -177,10 +177,20 @@ class WaTemplate extends Model
      */
     public function render(array $context): string
     {
+        return static::fillText((string) $this->body, $context);
+    }
+
+    /**
+     * Replace `{{variable}}` placeholders in any message text using the given context.
+     *
+     * @param  array<string, string>  $context
+     */
+    public static function fillText(string $text, array $context): string
+    {
         return preg_replace_callback(
             '/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/',
             static fn (array $m): string => isset($context[$m[1]]) ? (string) $context[$m[1]] : $m[0],
-            (string) $this->body,
+            $text,
         ) ?? '';
     }
 

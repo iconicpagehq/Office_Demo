@@ -99,6 +99,12 @@ class WhatsappOutboundService
             return null;
         }
 
+        if (str_contains($body, '{{')) {
+            $lead = $conversation->lead_id !== null ? Lead::query()->find($conversation->lead_id) : null;
+            $sender = $userId !== null ? User::query()->find($userId) : null;
+            $body = WaTemplate::fillText($body, WaTemplate::contextFor($lead, $conversation, $sender));
+        }
+
         $ownerId = $conversation->owner_user_id ?? $userId;
         $sessionKey = $conversation->session_key ?: \App\Models\WaSession::resolveSessionKeyForUser($ownerId);
 

@@ -41,6 +41,10 @@ class WaLeadWhatsappController extends Controller
         }
 
         $user = $request->user();
+        $body = \App\Models\WaTemplate::fillText(
+            $validated['body'],
+            \App\Models\WaTemplate::contextFor($lead, null, $user),
+        );
         $message = WaMessage::create([
             'session_key' => \App\Models\WaSession::resolveSessionKeyForUser($user->id),
             'owner_user_id' => $user->id,
@@ -48,7 +52,7 @@ class WaLeadWhatsappController extends Controller
             'direction' => WaMessage::DIRECTION_OUT,
             'message_type' => WaMessage::TYPE_TEXT,
             'phone' => $digits,
-            'body' => $validated['body'],
+            'body' => $body,
             'status' => WaMessage::STATUS_QUEUED,
             'sent_by' => $request->user()->id,
         ]);
@@ -119,6 +123,12 @@ class WaLeadWhatsappController extends Controller
         $caption = trim((string) ($validated['caption'] ?? ''));
 
         $user = $request->user();
+        if ($caption !== '') {
+            $caption = \App\Models\WaTemplate::fillText(
+                $caption,
+                \App\Models\WaTemplate::contextFor($lead, null, $user),
+            );
+        }
         $message = WaMessage::create([
             'session_key' => \App\Models\WaSession::resolveSessionKeyForUser($user->id),
             'owner_user_id' => $user->id,
