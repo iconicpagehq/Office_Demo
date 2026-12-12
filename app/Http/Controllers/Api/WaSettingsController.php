@@ -175,6 +175,17 @@ class WaSettingsController extends Controller
         $online = (bool) ($gateway['gateway_online'] ?? false);
         $state = $online ? ($gateway['state'] ?? 'disconnected') : $session->state;
 
+        if ($online && isset($gateway['state']) && ($session->state !== $state || ($gateway['phone'] ?? null) !== $session->phone)) {
+            $session->forceFill([
+                'state' => $state,
+                'phone' => $gateway['phone'] ?? $session->phone,
+                'profile_name' => $gateway['profile_name'] ?? $session->profile_name,
+                'last_connected_at' => $state === WaSession::STATE_CONNECTED
+                    ? ($session->last_connected_at ?? now())
+                    : $session->last_connected_at,
+            ])->save();
+        }
+
         return [
             'session_key' => $sessionKey,
             'enabled' => (bool) config('whatsapp.enabled'),
