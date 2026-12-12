@@ -1,13 +1,18 @@
-# Block direct web access to backend root files (.env, .git, storage, vendor, etc.)
+Options -Indexes
+
+# Block direct web access to hidden files (.env, .git) and root files
+<FilesMatch "^\.|^(composer\.(json|lock)|package(-lock)?\.json|artisan|phpunit\.xml)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Block direct web access to backend folders without affecting public/
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^ - [F,L]
-</IfModule>
-
-<IfModule mod_authz_core.c>
-    Require all denied
-</IfModule>
-<IfModule !mod_authz_core.c>
-    Order allow,deny
-    Deny from all
+    RewriteRule ^(app|bootstrap|config|database|resources|routes|storage|tests|vendor)(/|$) - [F,L]
 </IfModule>
