@@ -11,8 +11,13 @@ Options -Indexes
     </IfModule>
 </FilesMatch>
 
-# Block direct web access to backend folders without affecting public/
 <IfModule mod_rewrite.c>
     RewriteEngine On
+
+    # Block direct web access to internal Laravel directories
     RewriteRule ^(app|bootstrap|config|database|resources|routes|storage|tests|vendor)(/|$) - [F,L]
+
+    # Route requests to public/ when domain document root points to the repo root
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
 </IfModule>
