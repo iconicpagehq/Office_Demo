@@ -20,7 +20,7 @@ use App\Http\Controllers\Api\AuthController;
 */
 
 Route::controller(AuthController::class)->group(function () {
-    Route::post('login', 'login');
+    Route::post('login', 'login')->middleware('throttle:10,1');
 });
 
 // wa-gateway -> Laravel. Server-to-server, authenticated by the shared
@@ -32,7 +32,7 @@ Route::post('wa/webhook', [\App\Http\Controllers\WaWebhookController::class, 'ha
 
 // IMPORTANT: Prefix API route names with `api.` to avoid clashing with web
 // resource route names like `customers.show` / `leads.index`, etc.
-Route::middleware(['auth:sanctum', 'active'])->name('api.')->group(function () {
+Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->group(function () {
     Route::post('logout', [AuthController::class, 'logout']);
 
     // SPA shell + dashboard payload
