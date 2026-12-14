@@ -207,5 +207,25 @@ Schedule::command('gamification:expire-effects')
     ->withoutOverlapping(10)
     ->runInBackground();
 
+// Auto-delete notifications older than 12 days from the database daily.
+Schedule::command('notifications:prune')
+    ->dailyAt('02:30')
+    ->timezone('Asia/Kolkata')
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onSuccess(function () {
+        \Illuminate\Support\Facades\Log::info('Pruned old notifications (>12 days)', [
+            'timestamp' => now(),
+            'schedule' => 'daily_0230',
+        ]);
+    })
+    ->onFailure(function () {
+        \Illuminate\Support\Facades\Log::error('Failed to prune old notifications', [
+            'timestamp' => now(),
+            'schedule' => 'daily_0230',
+            'action_required' => 'Run manually: php artisan notifications:prune',
+        ]);
+    });
+
 
 

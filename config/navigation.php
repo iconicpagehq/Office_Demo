@@ -28,11 +28,10 @@ return [
 
     'sections' => [
 
-        // ---- Main modules, same order as before -----------------------
+        // ---- Overview -------------------------------------------------
         [
             'label' => null,
             'items' => [
-
                 [
                     'label' => 'Dashboard',
                     'icon' => 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6',
@@ -40,132 +39,13 @@ return [
                     'permission' => 'dashboard.view',
                     'active' => ['dashboard'],
                 ],
-
-                [
-                    'label' => 'Team',
-                    'icon' => 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z',
-                    'route' => 'team.index',
-                    'permission' => 'team.view',
-                    'active' => ['team.*'],
-                ],
-
-                [
-                    // Employee onboarding lives here, as the employee's own KYC
-                    // form: there is no separate onboarding module to duplicate.
-                    // A leaf into the SPA, so it carries a url, not a route.
-                    'label' => 'KYC Verification',
-                    'icon' => 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
-                    'url' => '/my-kyc',
-                    'permission' => 'my_kyc.view',
-                    'active' => [],
-                ],
-
-                [
-                    'label' => 'My Attendance',
-                    'icon' => 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
-                    'route' => 'my-attendance.index',
-                    'permission' => 'my_attendance.view',
-                    'active' => ['my-attendance.*'],
-                ],
-
-                [
-                    'label' => 'My Leaves',
-                    'icon' => 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
-                    'route' => 'my-leaves.index',
-                    'permission' => 'my_leaves.view',
-                    'active' => ['my-leaves.*'],
-                ],
-
-                [
-                    'label' => 'My Expenses',
-                    'icon' => 'M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z',
-                    'url' => '/my-expenses',
-                    'permission' => 'my_expenses.view',
-                    'active' => ['my-expenses.*'],
-                ],
-
-                [
-                    'label' => 'Task Pool',
-                    'icon' => 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4',
-                    'route' => 'tasks.index',
-                    'permission' => 'tasks.view',
-                    'active' => ['tasks.*'],
-                ],
-
-                [
-                    'label' => 'Projects',
-                    'icon' => 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z',
-                    'route' => 'projects.index',
-                    'permission' => 'projects.view',
-                    'active' => ['projects.*'],
-                ],
-
-                [
-                    'label' => 'Direct Admin Tickets',
-                    'icon' => 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
-                    'route' => 'tickets.index',
-                    'permission' => null,
-                    'active' => ['tickets.*'],
-                ],
-
-                [
-                    'label' => 'Email Inbox',
-                    'icon' => 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
-                    'url' => '/email-inbox',
-                    'permission' => null,
-                    'active' => [],
-                ],
-
-                [
-                    'label' => 'Performance Report',
-                    'icon' => 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
-                    'route' => 'reports.performance',
-                    'permission' => 'reports.performance',
-                    'active' => ['reports.performance'],
-                ],
-
-                // Gamification is self-service: no module permission, because the Arena
-                // only reads published snapshots and the collection only writes the
-                // viewer's own equipment.
-                [
-                    'label' => 'Performance Arena',
-                    'icon' => 'M6 9H4.5a2.5 2.5 0 010-5H6M18 9h1.5a2.5 2.5 0 000-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0012 0V2z',
-                    'route' => 'arena.index',
-                    'permission' => null,
-                    'active' => ['arena.*'],
-                ],
-
-                [
-                    'label' => 'My Frames',
-                    'icon' => 'M12 15a5 5 0 100-10 5 5 0 000 10zM8.5 14.5 7 22l5-3 5 3-1.5-7.5',
-                    'route' => 'profile.frames.index',
-                    'permission' => null,
-                    'active' => ['profile.frames.*'],
-                ],
-
             ],
         ],
 
-        // ---- Sales ----------------------------------------------------
+        // ---- Sales & CRM ----------------------------------------------
         [
-            'label' => 'Sales',
+            'label' => 'Sales & CRM',
             'items' => [
-
-                [
-                    'label' => 'Customers',
-                    'icon' => 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z',
-                    'route' => 'customers.index',
-                    'permission' => 'customers.view',
-                    'active' => ['customers.*'],
-                ],
-
-                [
-                    'label' => 'Sales Tracking',
-                    'icon' => 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
-                    'route' => 'sales-tracking.index',
-                    'permission' => 'sales_tracking.view',
-                    'active' => ['sales-tracking.*'],
-                ],
 
                 [
                     'label' => 'Leads',
@@ -198,8 +78,6 @@ return [
                             'active' => ['leads.trash'],
                         ],
                         [
-                            // A segment is a CRM filter sales uses daily, so it is filed
-                            // with leads rather than with the email that consumes it.
                             'label' => 'Segments',
                             'route' => 'lead_segments.index',
                             'permission' => 'lead_segments.view',
@@ -209,11 +87,43 @@ return [
                 ],
 
                 [
+                    'label' => 'Sales Tracking',
+                    'icon' => 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
+                    'route' => 'sales-tracking.index',
+                    'permission' => 'sales_tracking.view',
+                    'active' => ['sales-tracking.*'],
+                ],
+
+                [
+                    'label' => 'Customers',
+                    'icon' => 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z',
+                    'route' => 'customers.index',
+                    'permission' => 'customers.view',
+                    'active' => ['customers.*'],
+                ],
+
+                [
                     'label' => 'Follow-Up Calendar',
                     'icon' => 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
                     'route' => 'leads.calendar',
                     'permission' => 'followups.view',
                     'active' => ['leads.calendar'],
+                ],
+
+                [
+                    'label' => 'Projects',
+                    'icon' => 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z',
+                    'route' => 'projects.index',
+                    'permission' => 'projects.view',
+                    'active' => ['projects.*'],
+                ],
+
+                [
+                    'label' => 'Quick Notes',
+                    'icon' => 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
+                    'url' => '/quick-notes',
+                    'permission' => 'leads.view',
+                    'active' => [],
                 ],
 
                 [
@@ -256,13 +166,115 @@ return [
                 ],
 
                 [
-                    // A leaf into the SPA: no backend route exists for it, and
-                    // items with an explicit url skip route resolution entirely.
                     'label' => 'WhatsApp',
                     'icon' => 'M12 2a10 10 0 00-8.6 15L2 22l5.1-1.3A10 10 0 1012 2zm5.3 14.3c-.2.6-1.5 1.2-2 1.2-.5.1-1.2.1-1.9-.1-.4-.1-1-.3-1.8-.6-3.2-1.4-5.2-4.6-5.4-4.8-.1-.2-1.2-1.6-1.2-3.1s.8-2.2 1-2.5c.2-.3.5-.4.7-.4h.5c.2 0 .4 0 .6.5l.8 2c.1.2.1.4 0 .5l-.4.5c-.1.2-.3.3-.1.6.2.3.8 1.3 1.7 2.1 1.2 1 2.1 1.4 2.4 1.5.3.2.5.1.6-.1l.7-.8c.2-.3.4-.2.6-.1l2 .9c.3.1.4.2.5.3.1.2.1.7-.2 1.4z',
                     'url' => '/whatsapp',
                     'permission' => 'whatsapp.view',
                     'active' => [],
+                ],
+
+            ],
+        ],
+
+        // ---- Workspace & People ---------------------------------------
+        [
+            'label' => 'Workspace & People',
+            'items' => [
+
+                [
+                    'label' => 'Team',
+                    'icon' => 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z',
+                    'route' => 'team.index',
+                    'permission' => 'team.view',
+                    'active' => ['team.*'],
+                ],
+
+                [
+                    'label' => 'Task Pool',
+                    'icon' => 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4',
+                    'route' => 'tasks.index',
+                    'permission' => 'tasks.view',
+                    'active' => ['tasks.*'],
+                ],
+
+                [
+                    'label' => 'Email Inbox',
+                    'icon' => 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
+                    'url' => '/email-inbox',
+                    'permission' => null,
+                    'active' => [],
+                ],
+
+                [
+                    'label' => 'Direct Admin Tickets',
+                    'icon' => 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
+                    'route' => 'tickets.index',
+                    'permission' => null,
+                    'active' => ['tickets.*'],
+                ],
+
+                [
+                    'label' => 'KYC Verification',
+                    'icon' => 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
+                    'url' => '/my-kyc',
+                    'permission' => 'my_kyc.view',
+                    'active' => [],
+                ],
+
+                [
+                    'label' => 'My Attendance',
+                    'icon' => 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
+                    'route' => 'my-attendance.index',
+                    'permission' => 'my_attendance.view',
+                    'active' => ['my-attendance.*'],
+                ],
+
+                [
+                    'label' => 'My Leaves',
+                    'icon' => 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
+                    'route' => 'my-leaves.index',
+                    'permission' => 'my_leaves.view',
+                    'active' => ['my-leaves.*'],
+                ],
+
+                [
+                    'label' => 'My Expenses',
+                    'icon' => 'M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z',
+                    'url' => '/my-expenses',
+                    'permission' => 'my_expenses.view',
+                    'active' => ['my-expenses.*'],
+                ],
+
+            ],
+        ],
+
+        // ---- Performance ----------------------------------------------
+        [
+            'label' => 'Performance',
+            'items' => [
+
+                [
+                    'label' => 'Performance Report',
+                    'icon' => 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
+                    'route' => 'reports.performance',
+                    'permission' => 'reports.performance',
+                    'active' => ['reports.performance'],
+                ],
+
+                [
+                    'label' => 'Performance Arena',
+                    'icon' => 'M6 9H4.5a2.5 2.5 0 010-5H6M18 9h1.5a2.5 2.5 0 000-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0012 0V2z',
+                    'route' => 'arena.index',
+                    'permission' => null,
+                    'active' => ['arena.*'],
+                ],
+
+                [
+                    'label' => 'My Frames',
+                    'icon' => 'M12 15a5 5 0 100-10 5 5 0 000 10zM8.5 14.5 7 22l5-3 5 3-1.5-7.5',
+                    'route' => 'profile.frames.index',
+                    'permission' => null,
+                    'active' => ['profile.frames.*'],
                 ],
 
             ],

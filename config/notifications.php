@@ -44,6 +44,12 @@
 return [
 
     /*
+    | Number of days notifications remain visible in the system and stored in
+    | the database before being automatically deleted.
+    */
+    'retention_days' => 12,
+
+    /*
     | Departments whose managers also get task-completion notifications.
     | Add a department here only if its employees genuinely receive tasks.
     */

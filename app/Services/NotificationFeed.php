@@ -106,13 +106,25 @@ class NotificationFeed
     }
 
     /**
+     * Cutoff timestamp for notification retention (default 12 days).
+     */
+    protected function retentionCutoff(): \Illuminate\Support\Carbon
+    {
+        $days = max(1, (int) config('notifications.retention_days', 12));
+
+        return now()->subDays($days);
+    }
+
+    /**
      * Unread notifications visible to the user.
      */
     public function unread(User $user, int $limit = 10): Collection
     {
         $classes = $this->allowedClasses($user);
 
-        $query = $user->unreadNotifications()->latest();
+        $query = $user->unreadNotifications()
+            ->where('created_at', '>=', $this->retentionCutoff())
+            ->latest();
 
         if (! empty($classes)) {
             $query->whereIn('type', $classes);
@@ -128,7 +140,8 @@ class NotificationFeed
     {
         $classes = $this->allowedClasses($user);
 
-        $query = $user->unreadNotifications();
+        $query = $user->unreadNotifications()
+            ->where('created_at', '>=', $this->retentionCutoff());
 
         if (! empty($classes)) {
             $query->whereIn('type', $classes);
@@ -144,7 +157,9 @@ class NotificationFeed
     {
         $classes = $this->allowedClasses($user);
 
-        $query = $user->notifications()->latest();
+        $query = $user->notifications()
+            ->where('created_at', '>=', $this->retentionCutoff())
+            ->latest();
 
         if (! empty($classes)) {
             $query->whereIn('type', $classes);
@@ -160,7 +175,8 @@ class NotificationFeed
     {
         $classes = $this->allowedClasses($user);
 
-        $query = $user->unreadNotifications();
+        $query = $user->unreadNotifications()
+            ->where('created_at', '>=', $this->retentionCutoff());
 
         if (! empty($classes)) {
             $query->whereIn('type', $classes);

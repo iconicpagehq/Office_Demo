@@ -383,6 +383,16 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
             ->middleware('permission:email_marketing.send');
     });
 
+    // ---- Quick Notes ---------------------------------------------------------
+    Route::prefix('quick-notes')->middleware('permission:leads.view')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Api\QuickNoteController::class, 'index']);
+        Route::post('/', [\App\Http\Controllers\Api\QuickNoteController::class, 'store']);
+        Route::get('alerts', [\App\Http\Controllers\Api\QuickNoteController::class, 'alerts']);
+        Route::post('{quickNote}/toggle-done', [\App\Http\Controllers\Api\QuickNoteController::class, 'toggleDone'])->whereNumber('quickNote');
+        Route::post('{quickNote}/snooze', [\App\Http\Controllers\Api\QuickNoteController::class, 'snooze'])->whereNumber('quickNote');
+        Route::delete('{quickNote}', [\App\Http\Controllers\Api\QuickNoteController::class, 'destroy'])->whereNumber('quickNote');
+    });
+
     // ---- WhatsApp (wa-gateway / Baileys) ------------------------------------
     Route::get('wa/status', [\App\Http\Controllers\Api\WaSettingsController::class, 'status'])
         ->middleware('permission:whatsapp.view');
