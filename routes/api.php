@@ -213,6 +213,8 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
         ->middleware('permission:customers.edit');
     Route::apiResource('customers', \App\Http\Controllers\Api\CustomerController::class)->only(['destroy'])
         ->middleware('permission:customers.delete');
+    Route::get('customers/services', [\App\Http\Controllers\Api\CustomerController::class, 'services'])
+        ->middleware('permission:customers.create');
     Route::patch('customers/{customer}/mrr', [\App\Http\Controllers\Api\CustomerController::class, 'updateMrr'])
         ->whereNumber('customer')->middleware('permission:customers.edit');
     Route::patch('customers/{customer}/status', [\App\Http\Controllers\Api\CustomerController::class, 'toggleStatus'])

@@ -33,6 +33,12 @@ class StoreCustomerRequest extends FormRequest
             'monthly_mrr' => 'nullable|numeric|min:0|max:999999999',
             'designated_person' => 'nullable|string|max:255',
             'assigned_to' => 'nullable|exists:users,id',
+            'service_ids' => 'nullable|array',
+            'service_ids.*' => 'integer|exists:services,id',
+            'other_service_name' => 'nullable|string|max:255',
+            'other_service_amount' => 'nullable|numeric|min:0|max:999999999',
+            'deal_value' => 'nullable|numeric|min:0|max:999999999',
+            'payment_booked_now' => 'nullable|numeric|min:0|max:999999999',
         ];
 
         return $rules;

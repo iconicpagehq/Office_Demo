@@ -344,6 +344,10 @@ class LeadController extends Controller
                     'project_lead_id' => 'nullable|integer|exists:users,id',
                     'team_member_ids' => 'nullable|array',
                     'team_member_ids.*' => 'integer|exists:users,id',
+                    'service_ids' => 'nullable|array',
+                    'service_ids.*' => 'integer|exists:services,id',
+                    'other_service_name' => 'nullable|string|max:255',
+                    'other_service_amount' => 'nullable|numeric|min:0|max:999999999',
                 ]);
 
                 $result = $lead->pushToClientAndProject($user->id, $pushData, $nextStatus);

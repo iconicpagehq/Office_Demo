@@ -47,8 +47,15 @@ class CustomerController extends BaseApiController
                 'contacts',
                 'payments' => fn ($q) => $q->whereNull('project_id'),
                 'projects' => fn ($q) => $q->with('payments'),
-            ])
-            ->applyDataScope($user, 'customers');
+            ]);
+
+        if (\App\Rbac\DataScope::scopeFor($user, 'customers') !== 'all') {
+            $baseQuery->where(function ($q) use ($user) {
+                $q->applyDataScope($user, 'customers')
+                    ->orWhereHas('projects', fn ($pq) => $pq->where('created_by', $user->id))
+                    ->orWhereHas('convertedLeads', fn ($lq) => $lq->where('assigned_to', $user->id)->orWhere('created_by', $user->id));
+            });
+        }
 
         $allScoped = (clone $baseQuery)->get();
 
@@ -294,12 +301,49 @@ class CustomerController extends BaseApiController
     }
 
     /**
+     * Active service packages for the Create Customer form.
+     */
+    public function services(Request $request)
+    {
+        $this->authorize('create', Customer::class);
+
+        $services = \App\Models\Service::active()
+            ->orderBy('name')
+            ->get()
+            ->map(fn ($service) => [
+                'id' => $service->id,
+                'name' => $service->name,
+                'rate' => (float) $service->rate,
+                'frequency_label' => $service->frequency_label,
+            ])
+            ->values();
+
+        return $this->sendResponse($services, 'Services retrieved successfully.');
+    }
+
+    /**
      * Store a newly created customer.
      */
     public function store(StoreCustomerRequest $request)
     {
         $this->authorize('create', Customer::class);
         $data = $request->validated();
+
+        $serviceIds = array_values(array_unique(array_filter(
+            array_map('intval', (array) ($data['service_ids'] ?? []))
+        )));
+        $otherServiceName = trim((string) ($data['other_service_name'] ?? '')) ?: null;
+        $otherServiceAmount = round(max(0, (float) ($data['other_service_amount'] ?? 0)), 2);
+        $dealValue = round(max(0, (float) ($data['deal_value'] ?? 0)), 2);
+        $bookedNow = round(max(0, (float) ($data['payment_booked_now'] ?? 0)), 2);
+
+        unset(
+            $data['service_ids'],
+            $data['other_service_name'],
+            $data['other_service_amount'],
+            $data['deal_value'],
+            $data['payment_booked_now']
+        );
 
         $customer = Customer::create([
             ...$data,
@@ -323,6 +367,54 @@ class CustomerController extends BaseApiController
             'title' => 'Client created',
             'description' => ($customer->company ?: $customer->name) . ' added to clients.',
         ]);
+
+        if (! empty($serviceIds) || $otherServiceName !== null || $dealValue > 0 || $bookedNow > 0) {
+            $serviceLabels = ! empty($serviceIds)
+                ? \App\Models\Service::query()->whereIn('id', $serviceIds)->pluck('name')->all()
+                : [];
+            if ($otherServiceName !== null) {
+                $serviceLabels[] = $otherServiceName;
+            }
+            $desc = ! empty($serviceLabels)
+                ? implode("\n", array_map(fn ($lbl, $i) => ($i + 1) . ". {$lbl}", $serviceLabels, array_keys($serviceLabels)))
+                : null;
+
+            $project = Project::create([
+                'title' => ($customer->company ?: $customer->name) . ' — Deal',
+                'description' => $desc,
+                'customer_id' => $customer->id,
+                'client_name' => $customer->company ?: $customer->name,
+                'start_date' => now()->toDateString(),
+                'deal_value' => $dealValue,
+                'status' => 'active',
+                'color' => 'indigo',
+                'created_by' => Auth::id(),
+            ]);
+
+            if ($bookedNow > 0) {
+                ProjectPayment::create([
+                    'project_id' => $project->id,
+                    'customer_id' => $customer->id,
+                    'amount' => $bookedNow,
+                    'payment_date' => now()->toDateString(),
+                    'payment_type' => 'upfront',
+                    'label' => 'Booked on client creation',
+                    'payment_method' => 'bank_transfer',
+                    'recorded_by' => Auth::id(),
+                ]);
+                $project->syncCompletionState();
+            }
+
+            \App\Services\ProjectInvoiceService::ensureForProject(
+                $project,
+                (int) Auth::id(),
+                $bookedNow,
+                now()->toDateString(),
+                $serviceIds,
+                $otherServiceName,
+                $otherServiceAmount
+            );
+        }
 
         return $this->sendResponse(new CustomerResource($customer), 'Customer created successfully.', 201);
     }
@@ -774,6 +866,10 @@ class CustomerController extends BaseApiController
         if ($project) {
             $project->unsetRelation('payments');
             $project->syncCompletionState();
+            \App\Services\ProjectInvoiceService::ensureForProject($project, $user->id);
+            \App\Services\ProjectInvoiceService::syncProjectPayment($project, $payment, $user->id);
+        } else {
+            \App\Services\ProjectInvoiceService::createForDirectPayment($customer, $payment, $user->id);
         }
 
         $descTarget = $project ? $project->title : 'Direct / Retainer';

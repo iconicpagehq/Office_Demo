@@ -70,8 +70,8 @@ class InvoiceController extends Controller
 
         $invoices = $query->latest('invoice_date')->paginate(8);
 
-        // Get customers for filter dropdown
-        $customers = Customer::orderBy('name')->get();
+        // Get customers for filter dropdown (scoped to user / department)
+        $customers = $this->scopedCustomersQuery($user)->orderBy('name')->get();
 
         // Return empty collection for departments as it is removed
         $departments = collect();
@@ -104,8 +104,12 @@ class InvoiceController extends Controller
 
         $user = Auth::user();
 
-        $customers = Customer::where('status', 'active')->orderBy('name')->get();
-        $projects = Project::query()->whereNotNull('customer_id')->orderBy('title')->get(['id', 'title', 'customer_id', 'client_name', 'status']);
+        $customers = $this->scopedCustomersQuery($user)->where('status', 'active')->orderBy('name')->get();
+        $projectsQuery = Project::query()->whereNotNull('customer_id');
+        if (\App\Rbac\DataScope::scopeFor($user, 'customers') !== 'all') {
+            $projectsQuery->whereIn('customer_id', $customers->pluck('id'));
+        }
+        $projects = $projectsQuery->orderBy('title')->get(['id', 'title', 'customer_id', 'client_name', 'status']);
         $services = Service::active()->orderBy('name')->get();
 
         $departments = collect();
@@ -339,8 +343,21 @@ class InvoiceController extends Controller
                 ->with('error', 'Paid or cancelled invoices cannot be edited.');
         }
 
-        $customers = Customer::where('status', 'active')->orderBy('name')->get();
-        $projects = Project::query()->whereNotNull('customer_id')->orderBy('title')->get(['id', 'title', 'customer_id', 'client_name', 'status']);
+        $scopedUser = $request->user();
+        $customers = $this->scopedCustomersQuery($scopedUser, $invoice->customer_id)
+            ->where(function ($q) use ($invoice) {
+                $q->where('status', 'active');
+                if ($invoice->customer_id) {
+                    $q->orWhere('id', $invoice->customer_id);
+                }
+            })
+            ->orderBy('name')
+            ->get();
+        $projectsQuery = Project::query()->whereNotNull('customer_id');
+        if ($scopedUser && \App\Rbac\DataScope::scopeFor($scopedUser, 'customers') !== 'all') {
+            $projectsQuery->whereIn('customer_id', $customers->pluck('id'));
+        }
+        $projects = $projectsQuery->orderBy('title')->get(['id', 'title', 'customer_id', 'client_name', 'status']);
         $services = Service::active()->orderBy('name')->get();
 
         $departments = collect(); // Removed departments
@@ -887,5 +904,27 @@ class InvoiceController extends Controller
                 'unit_price' => (float) $item->unit_price,
             ])->values()->all(),
         ];
+    }
+
+    /**
+     * Scope customer dropdowns to what the current user (manager + their team, or own) can access.
+     */
+    private function scopedCustomersQuery(?\App\Models\User $user, ?int $alwaysIncludeId = null)
+    {
+        $query = Customer::query();
+
+        if (! $user || \App\Rbac\DataScope::scopeFor($user, 'customers') === 'all') {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($user, $alwaysIncludeId) {
+            $q->applyDataScope($user, 'customers')
+                ->orWhereHas('projects', fn ($pq) => $pq->where('created_by', $user->id))
+                ->orWhereHas('convertedLeads', fn ($lq) => $lq->applyDataScope($user, 'leads'));
+
+            if ($alwaysIncludeId) {
+                $q->orWhere('id', $alwaysIncludeId);
+            }
+        });
     }
 }

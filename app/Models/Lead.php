@@ -513,7 +513,21 @@ class Lead extends Model
                 $project->syncCompletionState();
             }
 
-            $invoice = ProjectInvoiceService::ensureForProject($project, $actorId, $bookedNow, $startDate);
+            $serviceIds = array_values(array_unique(array_filter(
+                array_map('intval', (array) ($input['service_ids'] ?? []))
+            )));
+            $otherServiceName = trim((string) ($input['other_service_name'] ?? '')) ?: null;
+            $otherServiceAmount = round(max(0, (float) ($input['other_service_amount'] ?? 0)), 2);
+
+            $invoice = ProjectInvoiceService::ensureForProject(
+                $project,
+                $actorId,
+                $bookedNow,
+                $startDate,
+                $serviceIds,
+                $otherServiceName,
+                $otherServiceAmount
+            );
 
             $this->update(['converted_to_customer_id' => $customer->id]);
 

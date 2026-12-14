@@ -150,9 +150,21 @@ class LeadController extends BaseApiController
             ->orderBy('name')
             ->get(['id', 'name', 'department', 'designation']);
 
+        $services = \App\Models\Service::active()
+            ->orderBy('name')
+            ->get()
+            ->map(fn ($service) => [
+                'id' => $service->id,
+                'name' => $service->name,
+                'rate' => (float) $service->rate,
+                'frequency_label' => $service->frequency_label,
+            ])
+            ->values();
+
         return $this->sendResponse([
             'customers' => $customers,
             'staff' => $staff,
+            'services' => $services,
         ], 'Push options loaded.');
     }
 
@@ -435,6 +447,10 @@ class LeadController extends BaseApiController
                 'project_lead_id' => 'nullable|integer|exists:users,id',
                 'team_member_ids' => 'nullable|array',
                 'team_member_ids.*' => 'integer|exists:users,id',
+                'service_ids' => 'nullable|array',
+                'service_ids.*' => 'integer|exists:services,id',
+                'other_service_name' => 'nullable|string|max:255',
+                'other_service_amount' => 'nullable|numeric|min:0|max:999999999',
             ]);
 
             $result = $lead->pushToClientAndProject($user->id, $pushData, 'converted');

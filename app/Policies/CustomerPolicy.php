@@ -15,7 +15,18 @@ class CustomerPolicy extends BasePolicy
 
     public function view(User $user, Customer $customer): bool
     {
-        return $this->permittedFor($user, 'customers.view', $customer, 'customers');
+        if ($this->permittedFor($user, 'customers.view', $customer, 'customers')) {
+            return true;
+        }
+
+        if (! $this->permittedForModule($user, 'customers.view')) {
+            return false;
+        }
+
+        return $customer->projects()->where('created_by', $user->id)->exists()
+            || $customer->convertedLeads()->where(function ($q) use ($user) {
+                $q->where('assigned_to', $user->id)->orWhere('created_by', $user->id);
+            })->exists();
     }
 
     public function create(User $user): bool

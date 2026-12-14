@@ -22,7 +22,10 @@ class ProjectInvoiceService
         Project $project,
         int $actorId,
         float $initialPaidAmount = 0.0,
-        ?string $paymentDate = null
+        ?string $paymentDate = null,
+        array $serviceIds = [],
+        ?string $otherServiceName = null,
+        float $otherServiceAmount = 0.0
     ): ?Invoice {
         if (! $project->customer_id) {
             return null;
@@ -67,6 +70,12 @@ class ProjectInvoiceService
             ? "{$project->title} — {$project->description}"
             : $project->title;
 
+        $selectedServices = ! empty($serviceIds)
+            ? \App\Models\Service::query()->whereIn('id', $serviceIds)->get()->sortBy(fn ($s) => array_search($s->id, $serviceIds, true))->values()
+            : collect();
+        $otherName = trim((string) ($otherServiceName ?? ''));
+        $otherAmount = max(0.0, round($otherServiceAmount, 2));
+
         return DB::transaction(function () use (
             $project,
             $actorId,
@@ -77,8 +86,68 @@ class ProjectInvoiceService
             $paymentDate,
             $status,
             $brand,
-            $itemDescription
+            $itemDescription,
+            $selectedServices,
+            $otherName,
+            $otherAmount
         ) {
+            $subtotal = $dealValue;
+            $discountAmount = 0.0;
+            $itemsToCreate = [];
+
+            foreach ($selectedServices as $svc) {
+                $rate = max(0.0, round((float) $svc->rate, 2));
+                $itemsToCreate[] = [
+                    'service_id' => $svc->id,
+                    'description' => mb_substr("{$svc->name} ({$svc->frequency_label})", 0, 1000),
+                    'quantity' => 1,
+                    'unit_price' => $rate,
+                    'total' => $rate,
+                ];
+            }
+
+            if ($otherName !== '') {
+                $itemsToCreate[] = [
+                    'service_id' => null,
+                    'description' => mb_substr($otherName, 0, 1000),
+                    'quantity' => 1,
+                    'unit_price' => $otherAmount,
+                    'total' => $otherAmount,
+                ];
+            }
+
+            if (count($itemsToCreate) === 1) {
+                $itemsToCreate[0]['unit_price'] = $dealValue;
+                $itemsToCreate[0]['total'] = $dealValue;
+                $subtotal = $dealValue;
+            } elseif (count($itemsToCreate) > 1) {
+                $servicesTotal = round(array_sum(array_column($itemsToCreate, 'total')), 2);
+                if ($servicesTotal > $dealValue) {
+                    $subtotal = $servicesTotal;
+                    $discountAmount = round($servicesTotal - $dealValue, 2);
+                } elseif ($dealValue > $servicesTotal) {
+                    $extra = round($dealValue - $servicesTotal, 2);
+                    $itemsToCreate[] = [
+                        'service_id' => null,
+                        'description' => mb_substr($itemDescription, 0, 1000),
+                        'quantity' => 1,
+                        'unit_price' => $extra,
+                        'total' => $extra,
+                    ];
+                    $subtotal = $dealValue;
+                } else {
+                    $subtotal = $dealValue;
+                }
+            } else {
+                $itemsToCreate[] = [
+                    'service_id' => null,
+                    'description' => mb_substr($itemDescription, 0, 1000),
+                    'quantity' => 1,
+                    'unit_price' => $dealValue,
+                    'total' => $dealValue,
+                ];
+            }
+
             $invoice = Invoice::create([
                 'invoice_number' => InvoiceNumberGenerator::generate(),
                 'customer_id' => $project->customer_id,
@@ -86,9 +155,9 @@ class ProjectInvoiceService
                 'brand' => $brand ?: null,
                 'invoice_date' => $invoiceDateCarbon->toDateString(),
                 'due_date' => $dueDateCarbon->toDateString(),
-                'subtotal' => $dealValue,
+                'subtotal' => $subtotal,
                 'tax_amount' => 0,
-                'discount_amount' => 0,
+                'discount_amount' => $discountAmount,
                 'total_amount' => $dealValue,
                 'status' => $status,
                 'payment_terms' => 'Net 30',
@@ -96,15 +165,17 @@ class ProjectInvoiceService
                 'created_by' => $actorId,
             ]);
 
-            InvoiceItem::create([
-                'invoice_id' => $invoice->id,
-                'service_id' => null,
-                'description' => mb_substr($itemDescription, 0, 1000),
-                'quantity' => 1,
-                'unit_price' => $dealValue,
-                'total' => $dealValue,
-                'item_order' => 1,
-            ]);
+            foreach ($itemsToCreate as $idx => $itemRow) {
+                InvoiceItem::create([
+                    'invoice_id' => $invoice->id,
+                    'service_id' => $itemRow['service_id'],
+                    'description' => $itemRow['description'],
+                    'quantity' => $itemRow['quantity'],
+                    'unit_price' => $itemRow['unit_price'],
+                    'total' => $itemRow['total'],
+                    'item_order' => $idx + 1,
+                ]);
+            }
 
             if ($appliedPayment > 0) {
                 InvoicePayment::create([
@@ -168,6 +239,71 @@ class ProjectInvoiceService
 
             $invoice->refresh();
             $invoice->updateStatus();
+        });
+    }
+
+    /**
+     * Create a paid invoice for a direct/retainer payment booked on a customer without a project.
+     */
+    public static function createForDirectPayment(\App\Models\Customer $customer, ProjectPayment $payment, int $actorId): Invoice
+    {
+        $amount = max(0.0, round((float) $payment->amount, 2));
+        $paymentDate = optional($payment->payment_date)->toDateString() ?? now()->toDateString();
+        $brand = $customer->company ?: $customer->name;
+        $label = trim((string) ($payment->label ?: '')) ?: (ucfirst((string) $payment->payment_type) . ' payment');
+
+        $methodMap = [
+            'bank_transfer' => 'Bank Transfer',
+            'upi' => 'UPI',
+            'card' => 'Card',
+            'cash' => 'Cash',
+            'cheque' => 'Cheque',
+            'other' => 'Other',
+        ];
+
+        return DB::transaction(function () use ($customer, $payment, $actorId, $amount, $paymentDate, $brand, $label, $methodMap) {
+            $invoice = Invoice::create([
+                'invoice_number' => InvoiceNumberGenerator::generate(),
+                'customer_id' => $customer->id,
+                'project_id' => null,
+                'brand' => $brand ?: null,
+                'invoice_date' => $paymentDate,
+                'due_date' => $paymentDate,
+                'subtotal' => $amount,
+                'tax_amount' => 0,
+                'discount_amount' => 0,
+                'total_amount' => $amount,
+                'status' => $amount > 0 ? 'paid' : 'draft',
+                'payment_terms' => 'Due on Receipt',
+                'notes' => $payment->notes ?: "Auto-generated from client payment ({$label})",
+                'created_by' => $actorId,
+            ]);
+
+            InvoiceItem::create([
+                'invoice_id' => $invoice->id,
+                'service_id' => null,
+                'description' => mb_substr($label, 0, 1000),
+                'quantity' => 1,
+                'unit_price' => $amount,
+                'total' => $amount,
+                'item_order' => 1,
+            ]);
+
+            if ($amount > 0) {
+                InvoicePayment::create([
+                    'invoice_id' => $invoice->id,
+                    'amount' => $amount,
+                    'payment_date' => $paymentDate,
+                    'payment_method' => $methodMap[$payment->payment_method] ?? 'Bank Transfer',
+                    'notes' => $payment->notes ?: $label,
+                    'created_by' => $actorId,
+                ]);
+
+                $invoice->refresh();
+                $invoice->updateStatus();
+            }
+
+            return $invoice->fresh(['items', 'payments']);
         });
     }
 
