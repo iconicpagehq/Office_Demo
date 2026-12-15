@@ -28,173 +28,7 @@ class DashboardController extends BaseApiController
     public function index(Request $request)
     {
         $user = $request->user();
-
-        $customerQuery = Customer::query()->applyDataScope($user, 'customers');
-        $leadQuery = Lead::query()->applyDataScope($user, 'leads');
-        $expenseQuery = Expense::query()->applyDataScope($user, 'expenses');
-        $invoiceQuery = Invoice::query()->applyDataScope($user, 'invoices');
-
-        $totalCustomers = (clone $customerQuery)->count();
-        $totalLeads = (clone $leadQuery)->count();
-        $convertedLeads = (clone $leadQuery)->where('status', 'converted')->count();
-        $conversionRate = $totalLeads > 0 ? round(($convertedLeads / $totalLeads) * 100, 2) : 0;
-
-        $leadsByStatus = [
-            'New' => (clone $leadQuery)->where('status', 'new')->count(),
-            'Contacted' => (clone $leadQuery)->where('status', 'contacted')->count(),
-            'Interested' => (clone $leadQuery)->where('status', 'interested')->count(),
-            'Qualified' => (clone $leadQuery)->where('status', 'qualified')->count(),
-            'Converted' => $convertedLeads,
-            'Lost' => (clone $leadQuery)->where('status', 'lost')->count(),
-        ];
-
-        $invoiceOwnerIds = null;
-        if (DataScope::scopeFor($user, 'invoices') !== DataScope::ALL) {
-            $invoiceOwnerIds = DataScope::scopeFor($user, 'invoices') === DataScope::TEAM
-                ? DataScope::teamIds($user)
-                : [$user->id];
-        }
-
-        $customerOwnerIds = null;
-        if (DataScope::scopeFor($user, 'customers') !== DataScope::ALL) {
-            $customerOwnerIds = DataScope::scopeFor($user, 'customers') === DataScope::TEAM
-                ? DataScope::teamIds($user)
-                : [$user->id];
-        }
-
-        $paidInvoices = (float) DB::table('invoice_payments')
-            ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
-            ->whereNotIn('invoices.status', ['cancelled'])
-            ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
-            ->sum('invoice_payments.amount');
-
-        $paidByInvoiceSub = DB::table('invoice_payments')
-            ->select('invoice_id', DB::raw('SUM(amount) as paid_amount'))
-            ->groupBy('invoice_id');
-
-        $overdueInvoices = (float) DB::table('invoices')
-            ->leftJoinSub($paidByInvoiceSub, 'p', fn ($join) => $join->on('p.invoice_id', '=', 'invoices.id'))
-            ->whereDate('invoices.due_date', '<', now()->toDateString())
-            ->whereNotIn('invoices.status', ['paid', 'cancelled'])
-            ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
-            ->selectRaw('COALESCE(SUM('.\App\Support\MonthExpression::greatest(
-                'invoices.total_amount - COALESCE(p.paid_amount, 0)',
-                '0'
-            ).'), 0) as overdue_due_total')
-            ->value('overdue_due_total');
-
-        $totalInvoiceAmount = (clone $invoiceQuery)->whereNotIn('status', ['cancelled'])->sum('total_amount');
-        $pendingInvoices = (clone $invoiceQuery)->whereIn('status', ['sent', 'partial'])->sum('total_amount');
-        $unpaidInvoices = max(0, (float) $totalInvoiceAmount - $paidInvoices);
-
-        $invoiceCountNonCancelled = (clone $invoiceQuery)->whereNotIn('status', ['cancelled'])->count();
-        $averageInvoiceValue = $invoiceCountNonCancelled > 0
-            ? round((float) $totalInvoiceAmount / $invoiceCountNonCancelled, 2)
-            : 0;
-
-        $invoicesByStatus = [
-            'Draft' => (clone $invoiceQuery)->where('status', 'draft')->count(),
-            'Sent' => (clone $invoiceQuery)->where('status', 'sent')->count(),
-            'Partial' => (clone $invoiceQuery)->where('status', 'partial')->count(),
-            'Paid' => (clone $invoiceQuery)->where('status', 'paid')->count(),
-            'Overdue' => (clone $invoiceQuery)->overdue()->count(),
-        ];
-
-        $activeCustomers = (clone $customerQuery)->where('status', 'active')->count();
-        $inactiveCustomers = (clone $customerQuery)->where('status', 'inactive')->count();
-
-        // Month-over-month growth
-        $currentMonthStart = now()->startOfMonth()->toDateString();
-        $currentMonthEnd = now()->endOfMonth()->toDateString();
-        $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth()->toDateString();
-        $prevMonthEnd = now()->subMonthNoOverflow()->endOfMonth()->toDateString();
-
-        $currentMonthLeads = Lead::applyDataScope($user, 'leads')
-            ->whereBetween('created_at', [$currentMonthStart.' 00:00:00', $currentMonthEnd.' 23:59:59'])->count();
-        $prevMonthLeads = Lead::applyDataScope($user, 'leads')
-            ->whereBetween('created_at', [$prevMonthStart.' 00:00:00', $prevMonthEnd.' 23:59:59'])->count();
-
-        $currentMonthConverted = Lead::applyDataScope($user, 'leads')->where('status', 'converted')
-            ->whereBetween('updated_at', [$currentMonthStart.' 00:00:00', $currentMonthEnd.' 23:59:59'])->count();
-        $prevMonthConverted = Lead::applyDataScope($user, 'leads')->where('status', 'converted')
-            ->whereBetween('updated_at', [$prevMonthStart.' 00:00:00', $prevMonthEnd.' 23:59:59'])->count();
-
-        $currentMonthRevenue = (float) DB::table('invoice_payments')
-            ->whereBetween('payment_date', [$currentMonthStart, $currentMonthEnd])->sum('amount');
-        $prevMonthRevenue = (float) DB::table('invoice_payments')
-            ->whereBetween('payment_date', [$prevMonthStart, $prevMonthEnd])->sum('amount');
-
-        $currentMonthExpenses = (float) Expense::applyDataScope($user, 'expenses')->where('status', 'approved')
-            ->whereBetween('expense_date', [$currentMonthStart, $currentMonthEnd])->sum('amount');
-        $prevMonthExpenses = (float) Expense::applyDataScope($user, 'expenses')->where('status', 'approved')
-            ->whereBetween('expense_date', [$prevMonthStart, $prevMonthEnd])->sum('amount');
-
-        $currentMonthProfit = $currentMonthRevenue - $currentMonthExpenses;
-        $prevMonthProfit = $prevMonthRevenue - $prevMonthExpenses;
-
-        $growth = [
-            'leads' => $this->percentChange($currentMonthLeads, $prevMonthLeads),
-            'revenue' => $this->percentChange($currentMonthRevenue, $prevMonthRevenue),
-            'expenses' => $this->percentChange($currentMonthExpenses, $prevMonthExpenses),
-            'profit' => $this->percentChange($currentMonthProfit, $prevMonthProfit),
-            'conversion' => $this->percentChange(
-                $currentMonthLeads > 0 ? ($currentMonthConverted / $currentMonthLeads) * 100 : 0,
-                $prevMonthLeads > 0 ? ($prevMonthConverted / $prevMonthLeads) * 100 : 0
-            ),
-            'paid' => $this->percentChange($currentMonthRevenue, $prevMonthRevenue),
-            'overdue' => null,
-        ];
-
-        // Monthly P&L (last 6 months)
-        $months = collect(range(5, 0))->map(fn ($i) => now()->subMonths($i)->format('Y-m'));
-        $revenueByMonth = DB::table('invoice_payments')
-            ->select(DB::raw(\App\Support\MonthExpression::for('payment_date').' as month'), DB::raw('SUM(amount) as total'))
-            ->where('payment_date', '>=', now()->subMonths(5)->startOfMonth()->toDateString())
-            ->groupBy('month')
-            ->pluck('total', 'month');
-        $expenseByMonth = Expense::query()
-            ->applyDataScope($user, 'expenses')
-            ->select(DB::raw(\App\Support\MonthExpression::for('expense_date').' as month'), DB::raw('SUM(amount) as total'))
-            ->where('status', 'approved')
-            ->where('expense_date', '>=', now()->subMonths(5)->startOfMonth()->toDateString())
-            ->groupBy('month')
-            ->pluck('total', 'month');
-
-        $monthlyPnL = $months->map(function ($month) use ($revenueByMonth, $expenseByMonth) {
-            $rev = (float) ($revenueByMonth[$month] ?? 0);
-            $exp = (float) ($expenseByMonth[$month] ?? 0);
-
-            return ['month' => $month, 'revenue' => $rev, 'expenses' => $exp, 'profit' => $rev - $exp];
-        })->values();
-
-        $recentActivities = LeadActivity::has('lead')
-            ->with(['lead:id,name,email,company', 'user:id,name'])
-            ->whereHas('lead', fn ($q) => $q->applyDataScope($user, 'leads'))
-            ->when(! $user->isAdmin() && ! $user->isManager(), fn ($q) => $q->where('user_id', $user->id))
-            ->latest()
-            ->take(8)
-            ->get();
-
-        $upcomingFollowups = LeadFollowup::has('lead')
-            ->where('status', 'pending')
-            ->where('followup_date', '>=', now())
-            ->with(['lead:id,name,email,company', 'user:id,name'])
-            ->whereHas('lead', fn ($q) => $q->applyDataScope($user, 'leads'))
-            ->orderBy('followup_date')
-            ->take(10)
-            ->get();
-
-        $topPayingCustomers = DB::table('invoice_payments')
-            ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
-            ->join('customers', 'customers.id', '=', 'invoices.customer_id')
-            ->whereNotIn('invoices.status', ['cancelled'])
-            ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
-            ->when($customerOwnerIds !== null, fn ($q) => $q->whereIn('customers.created_by', $customerOwnerIds))
-            ->select('customers.id', 'customers.name', 'customers.email', 'customers.company', DB::raw('SUM(invoice_payments.amount) as total_paid'))
-            ->groupBy('customers.id', 'customers.name', 'customers.email', 'customers.company')
-            ->orderByDesc('total_paid')
-            ->limit(5)
-            ->get();
+        $todayDate = \Carbon\Carbon::today()->toDateString();
 
         $canInvoices = $user->can('invoices.view');
         $canExpenses = $user->can('expenses.view');
@@ -208,7 +42,6 @@ class DashboardController extends BaseApiController
         $canMyKyc = Navigation::can($user, 'my_kyc.view');
         $canHrStats = $user->isAdmin() || ($user->can('attendance.view') && $user->can('leaves.view'));
 
-        $todayDate = \Carbon\Carbon::today()->toDateString();
         $todayAttendance = $canMyAttendance
             ? \App\Models\Attendance::where('user_id', $user->id)
                 ->whereDate('date', $todayDate)
@@ -229,18 +62,318 @@ class DashboardController extends BaseApiController
             ];
         }
 
+        // Admin renders Command Center only — skip standard dashboard queries completely.
+        if ($user->isAdmin()) {
+            return $this->sendResponse([
+                'user' => [
+                    'name' => $user->name,
+                    'first_name' => strtok($user->name ?? '', ' ') ?: $user->name,
+                    'is_admin' => true,
+                    'role_label' => 'Admin',
+                ],
+                'capabilities' => [
+                    'invoices' => $canInvoices,
+                    'expenses' => $canExpenses,
+                    'leads' => $canLeads,
+                    'customers' => $canCustomers,
+                    'followups' => $canFollowups,
+                    'tasks' => $canTasks,
+                    'my_attendance' => $canMyAttendance,
+                    'my_leaves' => $canMyLeaves,
+                    'my_expenses' => $canMyExpenses,
+                    'my_kyc' => $canMyKyc,
+                    'hr_stats' => $canHrStats,
+                ],
+                'shift' => $shift,
+                'taskSummary' => null,
+                'stats' => [],
+                'growth' => [],
+                'leadsByStatus' => [],
+                'invoicesByStatus' => [],
+                'monthlyPnL' => [],
+                'recentActivities' => [],
+                'upcomingFollowups' => [],
+                'topPayingCustomers' => [],
+                'hrStats' => null,
+                'adminCommandCenter' => $this->buildAdminCommandCenter($todayDate),
+                'links' => [],
+            ]);
+        }
+
+        $currentMonthStart = now()->startOfMonth()->toDateString();
+        $currentMonthEnd = now()->endOfMonth()->toDateString();
+        $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth()->toDateString();
+        $prevMonthEnd = now()->subMonthNoOverflow()->endOfMonth()->toDateString();
+
+        // ---- Leads (1 grouped query + 1 month-growth query) ----
+        $totalLeads = 0;
+        $convertedLeads = 0;
+        $conversionRate = 0;
+        $leadsByStatus = [];
+        $currentMonthLeads = 0;
+        $prevMonthLeads = 0;
+        $currentMonthConverted = 0;
+        $prevMonthConverted = 0;
+        $recentActivities = collect();
+
+        if ($canLeads) {
+            $leadCounts = Lead::query()
+                ->applyDataScope($user, 'leads')
+                ->select('status', DB::raw('COUNT(*) as total'))
+                ->groupBy('status')
+                ->pluck('total', 'status');
+
+            $totalLeads = (int) $leadCounts->sum();
+            $convertedLeads = (int) ($leadCounts['converted'] ?? 0) + (int) ($leadCounts['won'] ?? 0);
+            $conversionRate = $totalLeads > 0 ? round(($convertedLeads / $totalLeads) * 100, 2) : 0;
+
+            $leadsByStatus = [
+                'New' => (int) ($leadCounts['new'] ?? 0),
+                'Called' => (int) ($leadCounts['contacted'] ?? 0),
+                'Called not picked' => (int) ($leadCounts['follow_up'] ?? 0),
+                'Zoom meet done' => (int) ($leadCounts['interested'] ?? 0),
+                'Quotation proposal sent' => (int) ($leadCounts['qualified'] ?? 0),
+                'Won' => $convertedLeads,
+                'Dead' => (int) ($leadCounts['lost'] ?? 0),
+            ];
+
+            $leadGrowthRow = Lead::query()
+                ->applyDataScope($user, 'leads')
+                ->selectRaw(
+                    'SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) as cur_leads, ' .
+                    'SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) as prev_leads, ' .
+                    'SUM(CASE WHEN status IN (\'converted\', \'won\') AND updated_at BETWEEN ? AND ? THEN 1 ELSE 0 END) as cur_conv, ' .
+                    'SUM(CASE WHEN status IN (\'converted\', \'won\') AND updated_at BETWEEN ? AND ? THEN 1 ELSE 0 END) as prev_conv',
+                    [
+                        $currentMonthStart.' 00:00:00', $currentMonthEnd.' 23:59:59',
+                        $prevMonthStart.' 00:00:00', $prevMonthEnd.' 23:59:59',
+                        $currentMonthStart.' 00:00:00', $currentMonthEnd.' 23:59:59',
+                        $prevMonthStart.' 00:00:00', $prevMonthEnd.' 23:59:59',
+                    ]
+                )
+                ->first();
+
+            $currentMonthLeads = (int) ($leadGrowthRow->cur_leads ?? 0);
+            $prevMonthLeads = (int) ($leadGrowthRow->prev_leads ?? 0);
+            $currentMonthConverted = (int) ($leadGrowthRow->cur_conv ?? 0);
+            $prevMonthConverted = (int) ($leadGrowthRow->prev_conv ?? 0);
+
+            $recentActivities = LeadActivity::has('lead')
+                ->with(['lead:id,name,email,company', 'user:id,name'])
+                ->whereHas('lead', fn ($q) => $q->applyDataScope($user, 'leads'))
+                ->when(! $user->isAdmin() && ! $user->isManager(), fn ($q) => $q->where('user_id', $user->id))
+                ->latest()
+                ->take(8)
+                ->get();
+        }
+
+        // ---- Customers (1 grouped query) ----
+        $totalCustomers = 0;
+        $activeCustomers = 0;
+        $inactiveCustomers = 0;
+        $customerOwnerIds = null;
+
+        if ($canCustomers) {
+            if (DataScope::scopeFor($user, 'customers') !== DataScope::ALL) {
+                $customerOwnerIds = DataScope::scopeFor($user, 'customers') === DataScope::TEAM
+                    ? DataScope::teamIds($user)
+                    : [$user->id];
+            }
+            $custCounts = Customer::query()
+                ->applyDataScope($user, 'customers')
+                ->select('status', DB::raw('COUNT(*) as total'))
+                ->groupBy('status')
+                ->pluck('total', 'status');
+            $activeCustomers = (int) ($custCounts['active'] ?? 0);
+            $inactiveCustomers = (int) ($custCounts['inactive'] ?? 0);
+            $totalCustomers = (int) $custCounts->sum();
+        }
+
+        // ---- Invoices & Revenue (only if $canInvoices) ----
+        $paidInvoices = 0.0;
+        $overdueInvoices = 0.0;
+        $totalInvoiceAmount = 0.0;
+        $pendingInvoices = 0.0;
+        $unpaidInvoices = 0.0;
+        $averageInvoiceValue = 0.0;
+        $invoicesByStatus = [];
+        $currentMonthRevenue = 0.0;
+        $prevMonthRevenue = 0.0;
+        $revenueByMonth = collect();
+        $topPayingCustomers = collect();
+
+        if ($canInvoices) {
+            $invoiceOwnerIds = null;
+            if (DataScope::scopeFor($user, 'invoices') !== DataScope::ALL) {
+                $invoiceOwnerIds = DataScope::scopeFor($user, 'invoices') === DataScope::TEAM
+                    ? DataScope::teamIds($user)
+                    : [$user->id];
+            }
+
+            $paidInvoices = (float) DB::table('invoice_payments')
+                ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
+                ->whereNotIn('invoices.status', ['cancelled'])
+                ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
+                ->sum('invoice_payments.amount');
+
+            $paidByInvoiceSub = DB::table('invoice_payments')
+                ->select('invoice_id', DB::raw('SUM(amount) as paid_amount'))
+                ->groupBy('invoice_id');
+
+            $overdueInvoices = (float) DB::table('invoices')
+                ->leftJoinSub($paidByInvoiceSub, 'p', fn ($join) => $join->on('p.invoice_id', '=', 'invoices.id'))
+                ->whereDate('invoices.due_date', '<', $todayDate)
+                ->whereNotIn('invoices.status', ['paid', 'cancelled'])
+                ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
+                ->selectRaw('COALESCE(SUM('.\App\Support\MonthExpression::greatest(
+                    'invoices.total_amount - COALESCE(p.paid_amount, 0)',
+                    '0'
+                ).'), 0) as overdue_due_total')
+                ->value('overdue_due_total');
+
+            $invAgg = Invoice::query()
+                ->applyDataScope($user, 'invoices')
+                ->selectRaw(
+                    'SUM(CASE WHEN status != \'cancelled\' THEN total_amount ELSE 0 END) as total_amt, ' .
+                    'SUM(CASE WHEN status IN (\'sent\', \'partial\') THEN total_amount ELSE 0 END) as pending_amt, ' .
+                    'SUM(CASE WHEN status != \'cancelled\' THEN 1 ELSE 0 END) as non_cancelled_cnt, ' .
+                    'SUM(CASE WHEN status = \'draft\' THEN 1 ELSE 0 END) as draft_cnt, ' .
+                    'SUM(CASE WHEN status = \'sent\' THEN 1 ELSE 0 END) as sent_cnt, ' .
+                    'SUM(CASE WHEN status = \'partial\' THEN 1 ELSE 0 END) as partial_cnt, ' .
+                    'SUM(CASE WHEN status = \'paid\' THEN 1 ELSE 0 END) as paid_cnt, ' .
+                    'SUM(CASE WHEN status IN (\'sent\', \'partial\') AND due_date < ? THEN 1 ELSE 0 END) as overdue_cnt',
+                    [$todayDate]
+                )
+                ->first();
+
+            $totalInvoiceAmount = (float) ($invAgg->total_amt ?? 0);
+            $pendingInvoices = (float) ($invAgg->pending_amt ?? 0);
+            $unpaidInvoices = max(0, $totalInvoiceAmount - $paidInvoices);
+            $invoiceCountNonCancelled = (int) ($invAgg->non_cancelled_cnt ?? 0);
+            $averageInvoiceValue = $invoiceCountNonCancelled > 0
+                ? round($totalInvoiceAmount / $invoiceCountNonCancelled, 2)
+                : 0;
+
+            $invoicesByStatus = [
+                'Draft' => (int) ($invAgg->draft_cnt ?? 0),
+                'Sent' => (int) ($invAgg->sent_cnt ?? 0),
+                'Partial' => (int) ($invAgg->partial_cnt ?? 0),
+                'Paid' => (int) ($invAgg->paid_cnt ?? 0),
+                'Overdue' => (int) ($invAgg->overdue_cnt ?? 0),
+            ];
+
+            $revGrowth = DB::table('invoice_payments')
+                ->selectRaw(
+                    'SUM(CASE WHEN payment_date BETWEEN ? AND ? THEN amount ELSE 0 END) as cur_rev, ' .
+                    'SUM(CASE WHEN payment_date BETWEEN ? AND ? THEN amount ELSE 0 END) as prev_rev',
+                    [$currentMonthStart, $currentMonthEnd, $prevMonthStart, $prevMonthEnd]
+                )
+                ->first();
+            $currentMonthRevenue = (float) ($revGrowth->cur_rev ?? 0);
+            $prevMonthRevenue = (float) ($revGrowth->prev_rev ?? 0);
+
+            $revenueByMonth = DB::table('invoice_payments')
+                ->select(DB::raw(\App\Support\MonthExpression::for('payment_date').' as month'), DB::raw('SUM(amount) as total'))
+                ->where('payment_date', '>=', now()->subMonths(5)->startOfMonth()->toDateString())
+                ->groupBy('month')
+                ->pluck('total', 'month');
+
+            if ($canCustomers) {
+                $topPayingCustomers = DB::table('invoice_payments')
+                    ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
+                    ->join('customers', 'customers.id', '=', 'invoices.customer_id')
+                    ->whereNotIn('invoices.status', ['cancelled'])
+                    ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
+                    ->when($customerOwnerIds !== null, fn ($q) => $q->whereIn('customers.created_by', $customerOwnerIds))
+                    ->select('customers.id', 'customers.name', 'customers.email', 'customers.company', DB::raw('SUM(invoice_payments.amount) as total_paid'))
+                    ->groupBy('customers.id', 'customers.name', 'customers.email', 'customers.company')
+                    ->orderByDesc('total_paid')
+                    ->limit(5)
+                    ->get();
+            }
+        }
+
+        // ---- Expenses (only if $canExpenses) ----
+        $currentMonthExpenses = 0.0;
+        $prevMonthExpenses = 0.0;
+        $expenseByMonth = collect();
+
+        if ($canExpenses) {
+            $expGrowth = Expense::applyDataScope($user, 'expenses')
+                ->where('status', 'approved')
+                ->selectRaw(
+                    'SUM(CASE WHEN expense_date BETWEEN ? AND ? THEN amount ELSE 0 END) as cur_exp, ' .
+                    'SUM(CASE WHEN expense_date BETWEEN ? AND ? THEN amount ELSE 0 END) as prev_exp',
+                    [$currentMonthStart, $currentMonthEnd, $prevMonthStart, $prevMonthEnd]
+                )
+                ->first();
+            $currentMonthExpenses = (float) ($expGrowth->cur_exp ?? 0);
+            $prevMonthExpenses = (float) ($expGrowth->prev_exp ?? 0);
+
+            $expenseByMonth = Expense::query()
+                ->applyDataScope($user, 'expenses')
+                ->select(DB::raw(\App\Support\MonthExpression::for('expense_date').' as month'), DB::raw('SUM(amount) as total'))
+                ->where('status', 'approved')
+                ->where('expense_date', '>=', now()->subMonths(5)->startOfMonth()->toDateString())
+                ->groupBy('month')
+                ->pluck('total', 'month');
+        }
+
+        $currentMonthProfit = $currentMonthRevenue - $currentMonthExpenses;
+        $prevMonthProfit = $prevMonthRevenue - $prevMonthExpenses;
+
+        $growth = [
+            'leads' => $canLeads ? $this->percentChange($currentMonthLeads, $prevMonthLeads) : null,
+            'revenue' => $canInvoices ? $this->percentChange($currentMonthRevenue, $prevMonthRevenue) : null,
+            'expenses' => $canExpenses ? $this->percentChange($currentMonthExpenses, $prevMonthExpenses) : null,
+            'profit' => ($canInvoices && $canExpenses) ? $this->percentChange($currentMonthProfit, $prevMonthProfit) : null,
+            'conversion' => $canLeads ? $this->percentChange(
+                $currentMonthLeads > 0 ? ($currentMonthConverted / $currentMonthLeads) * 100 : 0,
+                $prevMonthLeads > 0 ? ($prevMonthConverted / $prevMonthLeads) * 100 : 0
+            ) : null,
+            'paid' => $canInvoices ? $this->percentChange($currentMonthRevenue, $prevMonthRevenue) : null,
+            'overdue' => null,
+        ];
+
+        $months = collect(range(5, 0))->map(fn ($i) => now()->subMonths($i)->format('Y-m'));
+        $monthlyPnL = ($canInvoices || $canExpenses)
+            ? $months->map(function ($month) use ($revenueByMonth, $expenseByMonth) {
+                $rev = (float) ($revenueByMonth[$month] ?? 0);
+                $exp = (float) ($expenseByMonth[$month] ?? 0);
+
+                return ['month' => $month, 'revenue' => $rev, 'expenses' => $exp, 'profit' => $rev - $exp];
+            })->values()
+            : collect();
+
+        $upcomingFollowups = $canFollowups
+            ? LeadFollowup::has('lead')
+                ->where('status', 'pending')
+                ->where('followup_date', '>=', now())
+                ->with(['lead:id,name,email,company', 'user:id,name'])
+                ->whereHas('lead', fn ($q) => $q->applyDataScope($user, 'leads'))
+                ->orderBy('followup_date')
+                ->take(10)
+                ->get()
+            : collect();
+
         $taskSummary = null;
-        if ($canTasks && ! $user->isAdmin()) {
+        if ($canTasks) {
+            $taskAgg = \App\Models\Task::query()
+                ->where('assigned_to', $user->id)
+                ->selectRaw(
+                    'SUM(CASE WHEN status IN (\'pending\', \'in_progress\') THEN 1 ELSE 0 END) as active_cnt, ' .
+                    'SUM(CASE WHEN status = \'completed\' THEN 1 ELSE 0 END) as completed_cnt, ' .
+                    'SUM(CASE WHEN status IN (\'pending\', \'in_progress\') AND due_date IS NOT NULL AND DATE(due_date) < ? THEN 1 ELSE 0 END) as overdue_cnt, ' .
+                    'COUNT(*) as total_cnt',
+                    [$todayDate]
+                )
+                ->first();
+
             $taskSummary = [
-                'active' => \App\Models\Task::where('assigned_to', $user->id)
-                    ->whereIn('status', ['pending', 'in_progress'])->count(),
-                'completed' => \App\Models\Task::where('assigned_to', $user->id)
-                    ->where('status', 'completed')->count(),
-                'overdue' => \App\Models\Task::where('assigned_to', $user->id)
-                    ->whereIn('status', ['pending', 'in_progress'])
-                    ->whereNotNull('due_date')
-                    ->whereDate('due_date', '<', $todayDate)->count(),
-                'total' => \App\Models\Task::where('assigned_to', $user->id)->count(),
+                'active' => (int) ($taskAgg->active_cnt ?? 0),
+                'completed' => (int) ($taskAgg->completed_cnt ?? 0),
+                'overdue' => (int) ($taskAgg->overdue_cnt ?? 0),
+                'total' => (int) ($taskAgg->total_cnt ?? 0),
             ];
         }
 
@@ -261,9 +394,7 @@ class DashboardController extends BaseApiController
             ];
         }
 
-        $adminCommandCenter = $user->isAdmin()
-            ? $this->buildAdminCommandCenter($todayDate)
-            : null;
+        $adminCommandCenter = null;
 
         return $this->sendResponse([
             'user' => [
@@ -517,12 +648,12 @@ class DashboardController extends BaseApiController
 
         $stageDefs = [
             ['key' => 'new', 'label' => 'New', 'statuses' => ['new'], 'color' => '#3b82f6'],
-            ['key' => 'contacted', 'label' => 'Contacted', 'statuses' => ['contacted'], 'color' => '#06b6d4'],
-            ['key' => 'follow_up', 'label' => 'Follow Up', 'statuses' => ['follow_up'], 'color' => '#f59e0b'],
-            ['key' => 'interested', 'label' => 'Interested', 'statuses' => ['interested'], 'color' => '#8b5cf6'],
-            ['key' => 'qualified', 'label' => 'Qualified', 'statuses' => ['qualified'], 'color' => '#d946ef'],
-            ['key' => 'converted', 'label' => 'Converted', 'statuses' => ['converted', 'won'], 'color' => '#10b981'],
-            ['key' => 'lost', 'label' => 'Lost', 'statuses' => ['lost'], 'color' => '#f43f5e'],
+            ['key' => 'contacted', 'label' => 'Called', 'statuses' => ['contacted'], 'color' => '#06b6d4'],
+            ['key' => 'follow_up', 'label' => 'Called not picked', 'statuses' => ['follow_up'], 'color' => '#f59e0b'],
+            ['key' => 'interested', 'label' => 'Zoom meet done', 'statuses' => ['interested'], 'color' => '#8b5cf6'],
+            ['key' => 'qualified', 'label' => 'Quotation proposal sent', 'statuses' => ['qualified'], 'color' => '#d946ef'],
+            ['key' => 'converted', 'label' => 'Won', 'statuses' => ['converted', 'won'], 'color' => '#10b981'],
+            ['key' => 'lost', 'label' => 'Dead', 'statuses' => ['lost'], 'color' => '#f43f5e'],
         ];
 
         $stages = [];

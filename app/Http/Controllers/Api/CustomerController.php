@@ -329,6 +329,7 @@ class CustomerController extends BaseApiController
         $this->authorize('create', Customer::class);
         $data = $request->validated();
 
+        $projectName = trim((string) ($data['project_name'] ?? ''));
         $serviceIds = array_values(array_unique(array_filter(
             array_map('intval', (array) ($data['service_ids'] ?? []))
         )));
@@ -338,6 +339,7 @@ class CustomerController extends BaseApiController
         $bookedNow = round(max(0, (float) ($data['payment_booked_now'] ?? 0)), 2);
 
         unset(
+            $data['project_name'],
             $data['service_ids'],
             $data['other_service_name'],
             $data['other_service_amount'],
@@ -368,7 +370,7 @@ class CustomerController extends BaseApiController
             'description' => ($customer->company ?: $customer->name) . ' added to clients.',
         ]);
 
-        if (! empty($serviceIds) || $otherServiceName !== null || $dealValue > 0 || $bookedNow > 0) {
+        if ($projectName !== '' || ! empty($serviceIds) || $otherServiceName !== null || $dealValue > 0 || $bookedNow > 0) {
             $serviceLabels = ! empty($serviceIds)
                 ? \App\Models\Service::query()->whereIn('id', $serviceIds)->pluck('name')->all()
                 : [];
@@ -380,7 +382,7 @@ class CustomerController extends BaseApiController
                 : null;
 
             $project = Project::create([
-                'title' => ($customer->company ?: $customer->name) . ' — Deal',
+                'title' => $projectName !== '' ? $projectName : (($customer->company ?: $customer->name) . ' — Deal'),
                 'description' => $desc,
                 'customer_id' => $customer->id,
                 'client_name' => $customer->company ?: $customer->name,

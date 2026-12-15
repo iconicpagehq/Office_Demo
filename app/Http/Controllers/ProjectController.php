@@ -231,7 +231,7 @@ class ProjectController extends Controller
         $overviewCounts['pending'] = round($overviewCounts['pending'], 2);
 
         $customers = $user->can('client_reporting.manage') || $canViewFinance
-            ? Customer::query()->orderBy('name')->get(['id', 'name', 'company'])
+            ? Customer::query()->forUser($user)->orderBy('name')->get(['id', 'name', 'company'])
             : collect();
 
         $assignableEmployees = User::active()
