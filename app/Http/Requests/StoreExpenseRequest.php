@@ -27,7 +27,7 @@ class StoreExpenseRequest extends FormRequest
             'amount' => 'required|numeric|min:0.01',
             'description' => 'nullable|string|max:1000',
             'expense_date' => 'required|date|before_or_equal:today',
-            'receipt' => 'nullable|file|mimes:jpeg,png,jpg,gif,pdf|max:5120', // 5MB max, supports images and PDF
+            'receipt' => 'nullable|file|mimes:jpeg,png,jpg,gif,webp,pdf|max:10240', // 10MB max, supports images and PDF
         ];
     }
 }

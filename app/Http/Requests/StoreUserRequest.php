@@ -37,10 +37,10 @@ class StoreUserRequest extends FormRequest
                 'max:50',
                 Rule::unique('users', 'emp_id'),
             ],
-            'name' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:255', 'regex:/^[\p{L}\s.\'-]+$/u'],
             'email' => [
                 'required',
-                'email',
+                app()->runningUnitTests() ? 'email:rfc' : 'email:rfc,dns',
                 'max:255',
                 Rule::unique('users', 'email')->ignore($this->route('user')?->id),
             ],
@@ -49,6 +49,7 @@ class StoreUserRequest extends FormRequest
             'level' => ['nullable', 'string', 'max:100'],
             'department' => ['nullable', 'string', 'in:'.implode(',', $this->departmentNames())],
             'is_active' => ['sometimes', 'boolean'],
+            'is_admin' => ['sometimes', 'boolean'],
         ];
     }
 
@@ -68,6 +69,14 @@ class StoreUserRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator) {
+            if ($this->boolean('is_admin')) {
+                if (! $this->user()?->isAdmin()) {
+                    $validator->errors()->add('is_admin', 'Only an administrator can grant admin access.');
+                }
+
+                return;
+            }
+
             $department = $this->input('department') ?: null;
             $designation = $this->input('designation') ?: null;
 
@@ -106,6 +115,10 @@ class StoreUserRequest extends FormRequest
      */
     public function resolvedRole(): ?string
     {
+        if ($this->boolean('is_admin') && $this->user()?->isAdmin()) {
+            return Rbac::ADMIN_ROLE;
+        }
+
         $department = $this->input('department') ?: null;
         $designation = $this->input('designation') ?: null;
 
@@ -144,7 +157,9 @@ class StoreUserRequest extends FormRequest
         return [
             'emp_id.unique' => 'That Employee ID is already in use.',
             'name.required' => 'Please enter a name.',
+            'name.regex' => 'Name must contain only letters and spaces (digits are not allowed).',
             'email.required' => 'Please enter an email address.',
+            'email.email' => 'Enter a valid email address with a reachable domain.',
             'email.unique' => 'That email address is already in use.',
             'password.required' => 'A password is required for a new user.',
             'password.min' => 'The password must be at least 8 characters.',

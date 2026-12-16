@@ -198,7 +198,7 @@ class RolePermissionSeeder extends Seeder
                 // Account management is admin-only: HR can browse the directory.
                 'users.view', 'users.create',
                 'attendance.view', 'attendance.create', 'attendance.edit',
-                'leaves.view',
+                'leaves.view', 'leaves.approve',
                 'holidays.view',
                 // HR reviews employee KYC but does not change the checklist.
                 'kyc.view', 'kyc.verify',

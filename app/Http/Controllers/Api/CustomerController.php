@@ -17,6 +17,7 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 
 class CustomerController extends BaseApiController
 {
@@ -853,15 +854,41 @@ class CustomerController extends BaseApiController
             }
         }
 
+        $paymentMethod = $validated['payment_method'] ?? 'bank_transfer';
+        $label = trim((string) ($validated['label'] ?? ''));
+        $notes = trim((string) ($validated['notes'] ?? ''));
+
+        $duplicateQuery = ProjectPayment::query()
+            ->where('customer_id', $customer->id)
+            ->where('amount', $validated['amount'])
+            ->whereDate('payment_date', $validated['payment_date'])
+            ->where('payment_type', $validated['payment_type'])
+            ->where('payment_method', $paymentMethod)
+            ->whereRaw("TRIM(COALESCE(label, '')) = ?", [$label])
+            ->whereRaw("TRIM(COALESCE(notes, '')) = ?", [$notes])
+            ->where('created_at', '>=', now()->subMinutes(5));
+
+        if ($project !== null) {
+            $duplicateQuery->where('project_id', $project->id);
+        } else {
+            $duplicateQuery->whereNull('project_id');
+        }
+
+        if ($duplicateQuery->exists()) {
+            throw ValidationException::withMessages([
+                'amount' => 'Duplicate payment detected: an identical payment entry was already booked recently.',
+            ]);
+        }
+
         $payment = ProjectPayment::create([
             'project_id' => $project?->id,
             'customer_id' => $customer->id,
             'amount' => $validated['amount'],
             'payment_date' => $validated['payment_date'],
             'payment_type' => $validated['payment_type'],
-            'label' => $validated['label'] ?? null,
-            'payment_method' => $validated['payment_method'] ?? 'bank_transfer',
-            'notes' => $validated['notes'] ?? null,
+            'label' => $label !== '' ? $label : null,
+            'payment_method' => $paymentMethod,
+            'notes' => $notes !== '' ? $notes : null,
             'recorded_by' => $user->id,
         ]);
 

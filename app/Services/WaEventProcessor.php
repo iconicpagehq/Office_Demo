@@ -11,6 +11,7 @@ use App\Models\WaSession;
 use App\Support\WaOptOut;
 use App\Support\WaPhone;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
@@ -197,6 +198,13 @@ class WaEventProcessor
         }
         $waSession = WaSession::forKey($sessionKey);
 
+        $mediaMime = $this->nullableString($item['media_mime'] ?? null, 120);
+        $mediaName = $this->mediaName($item, $type);
+        $mediaPath = $this->storeInboundMedia($item, $type, $mediaMime, $mediaName);
+        if ($mediaPath !== null && $mediaName === null) {
+            $mediaName = basename($mediaPath);
+        }
+
         $message = WaMessage::query()->create([
             'session_key' => $sessionKey,
             'owner_user_id' => $waSession->user_id,
@@ -207,8 +215,9 @@ class WaEventProcessor
             'jid' => $jid,
             'sender_name' => $pushName,
             'body' => Str::limit((string) $text, 4000),
-            'media_name' => $this->mediaName($item, $type),
-            'media_mime' => $this->nullableString($item['media_mime'] ?? null, 120),
+            'media_path' => $mediaPath,
+            'media_name' => $mediaName,
+            'media_mime' => $mediaMime,
             'media_meta' => $this->mediaMeta($item, $type),
             'reply_to_id' => $this->replyToId($item),
             'wa_message_id' => $id,
@@ -225,6 +234,54 @@ class WaEventProcessor
 
         // After the opt-out, so a contact who said STOP is not pinged as a lead.
         $this->notifications->waMessageReceived($conversation, $message, $lead === null);
+    }
+
+    private function storeInboundMedia(array $item, string $type, ?string $mime, ?string $name): ?string
+    {
+        if (! in_array($type, self::MEDIA_TYPES, true)) {
+            return null;
+        }
+
+        $rawB64 = $item['media_base64'] ?? null;
+        if (! is_string($rawB64) || $rawB64 === '') {
+            return null;
+        }
+
+        $bytes = base64_decode($rawB64, true);
+        if ($bytes === false || $bytes === '') {
+            return null;
+        }
+
+        $maxBytes = max(1024, (int) config('whatsapp.media_max_kb', 16384) * 1024);
+        if (strlen($bytes) > $maxBytes) {
+            return null;
+        }
+
+        $ext = $name ? strtolower(pathinfo($name, PATHINFO_EXTENSION)) : '';
+        if ($ext === '') {
+            $ext = match (strtolower((string) $mime)) {
+                'image/jpeg', 'image/jpg' => 'jpg',
+                'image/png' => 'png',
+                'image/webp' => 'webp',
+                'image/gif' => 'gif',
+                'application/pdf' => 'pdf',
+                'video/mp4' => 'mp4',
+                'audio/ogg', 'audio/ogg; codecs=opus' => 'ogg',
+                'audio/mpeg' => 'mp3',
+                default => match ($type) {
+                    'imageMessage' => 'jpg',
+                    'videoMessage' => 'mp4',
+                    'audioMessage' => 'ogg',
+                    'stickerMessage' => 'webp',
+                    default => 'bin',
+                },
+            };
+        }
+
+        $path = 'wa-media/inbound/' . now()->format('Y/m') . '/' . Str::uuid() . '.' . $ext;
+        Storage::disk('local')->put($path, $bytes);
+
+        return $path;
     }
 
     /**

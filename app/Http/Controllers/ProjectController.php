@@ -602,7 +602,7 @@ class ProjectController extends Controller
         $canViewFinance = $this->canViewFinance($user);
 
         $rules = [
-            'title' => 'required|string|max:150',
+            'title' => ['required', 'string', 'max:150', 'regex:/\p{L}/u'],
             'description' => 'nullable|string',
             'client_name' => 'nullable|string|max:150',
             'department' => 'nullable|string|max:60',
@@ -628,7 +628,9 @@ class ProjectController extends Controller
             abort(403, 'Client portal settings require client reporting access.');
         }
 
-        $validated = $request->validate($rules);
+        $validated = $request->validate($rules, [
+            'title.regex' => 'Project title must contain at least one letter and cannot be only numbers or special characters.',
+        ]);
         $department = $user->isAdmin() ? ($validated['department'] ?? null) : $user->department;
         if (! $user->isAdmin() && $user->isSales() && ! empty($validated['lead_user_id'])) {
             $leadDept = User::where('id', (int) $validated['lead_user_id'])->value('department');
@@ -675,6 +677,30 @@ class ProjectController extends Controller
             $attributes['client_visible'] = $clientVisible;
             $attributes['client_update'] = $clientUpdate;
             $attributes['client_updated_at'] = $clientUpdate !== null ? now() : null;
+        }
+
+        $normalizedTitle = mb_strtolower(trim((string) $attributes['title']));
+        $normalizedDesc = mb_strtolower(trim((string) ($attributes['description'] ?? '')));
+        $normalizedClient = mb_strtolower(trim((string) ($attributes['client_name'] ?? '')));
+        $dealValue = round((float) ($attributes['deal_value'] ?? 0), 2);
+        $resolvedCustomerId = $attributes['customer_id'] ?? null;
+
+        $duplicateQuery = Project::query()
+            ->whereRaw('LOWER(TRIM(title)) = ?', [$normalizedTitle])
+            ->whereRaw("LOWER(TRIM(COALESCE(description, ''))) = ?", [$normalizedDesc])
+            ->whereRaw('ROUND(COALESCE(deal_value, 0), 2) = ?', [$dealValue]);
+
+        if ($resolvedCustomerId !== null) {
+            $duplicateQuery->where('customer_id', $resolvedCustomerId);
+        } else {
+            $duplicateQuery->whereNull('customer_id')
+                ->whereRaw("LOWER(TRIM(COALESCE(client_name, ''))) = ?", [$normalizedClient]);
+        }
+
+        if ($duplicateQuery->exists()) {
+            throw ValidationException::withMessages([
+                'title' => 'A project with the same name, client, description, and deal value already exists.',
+            ]);
         }
 
         $project = Project::create($attributes);
@@ -732,7 +758,7 @@ class ProjectController extends Controller
         $canViewFinance = $this->canViewFinance($user);
 
         $rules = [
-            'title' => 'required|string|max:150',
+            'title' => ['required', 'string', 'max:150', 'regex:/\p{L}/u'],
             'description' => 'nullable|string',
             'client_name' => 'nullable|string|max:150',
             'department' => 'nullable|string|max:60',
@@ -755,7 +781,9 @@ class ProjectController extends Controller
             abort(403, 'Client portal settings require client reporting access.');
         }
 
-        $validated = $request->validate($rules);
+        $validated = $request->validate($rules, [
+            'title.regex' => 'Project title must contain at least one letter and cannot be only numbers or special characters.',
+        ]);
         unset($validated['customer_id'], $validated['client_visible'], $validated['client_update']);
 
         if (! $user->isAdmin() && $project->department) {
@@ -920,19 +948,40 @@ class ProjectController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
+        $paymentMethod = $validated['payment_method'] ?? 'bank_transfer';
+        $label = trim((string) ($validated['label'] ?? ''));
+        $notes = trim((string) ($validated['notes'] ?? ''));
+
+        $recentDuplicate = $project->payments()
+            ->where('amount', $validated['amount'])
+            ->whereDate('payment_date', $validated['payment_date'])
+            ->where('payment_type', $validated['payment_type'])
+            ->where('payment_method', $paymentMethod)
+            ->whereRaw("TRIM(COALESCE(label, '')) = ?", [$label])
+            ->whereRaw("TRIM(COALESCE(notes, '')) = ?", [$notes])
+            ->where('created_at', '>=', now()->subMinutes(5))
+            ->exists();
+
+        if ($recentDuplicate) {
+            throw ValidationException::withMessages([
+                'amount' => 'Duplicate payment detected: an identical payment entry was already booked recently.',
+            ]);
+        }
+
         $payment = $project->payments()->create([
             'customer_id' => $project->customer_id,
             'amount' => $validated['amount'],
             'payment_date' => $validated['payment_date'],
             'payment_type' => $validated['payment_type'],
-            'label' => $validated['label'] ?? null,
-            'payment_method' => $validated['payment_method'] ?? 'bank_transfer',
-            'notes' => $validated['notes'] ?? null,
+            'label' => $label !== '' ? $label : null,
+            'payment_method' => $paymentMethod,
+            'notes' => $notes !== '' ? $notes : null,
             'recorded_by' => $user->id,
         ]);
 
         $project->unsetRelation('payments');
         $project->syncCompletionState();
+        ProjectInvoiceService::ensureForProject($project, $user->id);
         ProjectInvoiceService::syncProjectPayment($project, $payment, $user->id);
 
         AuditLogger::record('project_payment_booked', 'projects', $project->getKey(), null, [

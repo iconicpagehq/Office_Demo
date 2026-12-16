@@ -22,6 +22,10 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('app.')->group(function () {
     // ---- Public ------------------------------------------------------------
+    Route::get('client/onboarding/logo/{user}/{filename}', [Client\OnboardingController::class, 'showLogo'])
+        ->whereNumber('user')
+        ->where('filename', '[A-Za-z0-9._-]+')
+        ->name('client.onboarding.logo');
     Route::get('meta', fn () => response()->json([
         'success' => true,
         'data' => [
@@ -166,6 +170,7 @@ Route::prefix('v1')->name('app.')->group(function () {
             // Available before onboarding is complete.
             Route::get('onboarding', [Client\OnboardingController::class, 'show']);
             Route::post('onboarding', [Client\OnboardingController::class, 'store']);
+            Route::post('onboarding/logo', [Client\OnboardingController::class, 'uploadLogo']);
             Route::put('profile', [Client\OnboardingController::class, 'update']);
 
             Route::middleware('app_client_onboarded')->group(function () {

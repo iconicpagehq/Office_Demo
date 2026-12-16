@@ -97,7 +97,7 @@ class DashboardController extends BaseApiController
                 'hrStats' => null,
                 'adminCommandCenter' => $this->buildAdminCommandCenter($todayDate),
                 'links' => [],
-            ]);
+            ], 'Dashboard retrieved successfully.');
         }
 
         $currentMonthStart = now()->startOfMonth()->toDateString();

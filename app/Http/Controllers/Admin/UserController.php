@@ -112,6 +112,7 @@ class UserController extends Controller
                 'default_designations' => $options['defaultDesignations'],
                 'designation_levels' => $options['designationLevels'],
                 'department_levels' => $options['departmentLevels'],
+                'can_assign_admin' => $request->user()->isAdmin(),
             ]]);
         }
 
@@ -300,13 +301,14 @@ class UserController extends Controller
             $options = $this->formOptions($user);
 
             return response()->json(['success' => true, 'data' => [
-                'user' => $this->adminUserSummary($user),
+                'user' => $this->adminUserSummary($user) + ['is_admin' => $user->isAdmin()],
                 'next_emp_id' => $options['nextEmpId'],
                 'departments' => $options['departments'],
                 'designations' => $options['designations'],
                 'default_designations' => $options['defaultDesignations'],
                 'designation_levels' => $options['designationLevels'],
                 'department_levels' => $options['departmentLevels'],
+                'can_assign_admin' => $request->user()->isAdmin(),
             ]]);
         }
 

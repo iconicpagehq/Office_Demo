@@ -36,9 +36,20 @@ class WaWebhookController extends Controller
             return response()->noContent();
         }
 
+        $logData = $data;
+        if (isset($logData['messages']) && is_array($logData['messages'])) {
+            $logData['messages'] = array_map(static function ($msg) {
+                if (is_array($msg) && array_key_exists('media_base64', $msg)) {
+                    $msg['media_base64'] = '[stripped]';
+                }
+
+                return $msg;
+            }, $logData['messages']);
+        }
+
         WaMessageEvent::create([
             'event' => $event,
-            'payload' => ['data' => $data, 'at' => $request->input('at')],
+            'payload' => ['data' => $logData, 'at' => $request->input('at')],
         ]);
 
         try {

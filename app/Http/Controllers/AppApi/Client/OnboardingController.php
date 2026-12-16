@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\BaseApiController;
 use App\Http\Controllers\AppApi\Concerns\ApiHelpers;
 use App\Http\Controllers\ClientPortal\OnboardingController as PortalOnboardingController;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 
 class OnboardingController extends BaseApiController
 {
@@ -47,5 +48,30 @@ class OnboardingController extends BaseApiController
         $user->refresh()->load('clientProfile');
 
         return $this->sendResponse($this->userPayload($user, true), 'Profile updated.');
+    }
+
+    public function uploadLogo(Request $request)
+    {
+        $request->validate([
+            'logo' => ['required', 'file', 'mimes:png,jpg,jpeg,webp,svg', 'max:5120'],
+        ]);
+
+        $user = $request->user();
+        $path = $request->file('logo')->store("client-logos/{$user->id}", 'public');
+        $filename = basename($path);
+
+        return $this->sendResponse([
+            'path' => $path,
+            'url' => "/api/v1/client/onboarding/logo/{$user->id}/{$filename}",
+            'filename' => $request->file('logo')->getClientOriginalName(),
+        ], 'Logo uploaded.');
+    }
+
+    public function showLogo(int $user, string $filename)
+    {
+        $path = "client-logos/{$user}/{$filename}";
+        abort_unless(Storage::disk('public')->exists($path), 404);
+
+        return Storage::disk('public')->response($path);
     }
 }

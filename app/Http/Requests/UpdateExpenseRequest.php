@@ -27,7 +27,7 @@ class UpdateExpenseRequest extends FormRequest
             'amount' => 'required|numeric|min:0.01',
             'description' => 'nullable|string|max:1000',
             'expense_date' => 'required|date|before_or_equal:today',
-            'receipt' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
+            'receipt' => 'nullable|file|mimes:jpeg,png,jpg,gif,webp,pdf|max:10240',
         ];
     }
 }

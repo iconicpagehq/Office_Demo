@@ -36,9 +36,11 @@ class UpdateUserRequest extends FormRequest
                 'max:50',
                 Rule::unique('users', 'emp_id')->ignore($user?->id),
             ],
-            'name' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:255', 'regex:/^[\p{L}\s.\'-]+$/u'],
             'email' => [
-                'required', 'email', 'max:255',
+                'required',
+                app()->runningUnitTests() ? 'email:rfc' : 'email:rfc,dns',
+                'max:255',
                 Rule::unique('users', 'email')->ignore($user?->id),
             ],
             // Optional on edit: leave blank to keep the current password.
@@ -47,6 +49,7 @@ class UpdateUserRequest extends FormRequest
             'level' => ['nullable', 'string', 'max:100'],
             'department' => ['nullable', 'string', 'in:'.implode(',', $this->departmentNames())],
             'is_active' => ['sometimes', 'boolean'],
+            'is_admin' => ['sometimes', 'boolean'],
         ];
     }
 
@@ -74,6 +77,10 @@ class UpdateUserRequest extends FormRequest
 
             $department = $this->input('department') ?: null;
             $designation = $this->input('designation') ?: null;
+
+            if ($this->boolean('is_admin') && ! $target->hasRole(Rbac::ADMIN_ROLE) && ! $actor?->isAdmin()) {
+                $validator->errors()->add('is_admin', 'Only an administrator can grant admin access.');
+            }
 
             $newRole = $this->resolvedRole();
             $staysActive = $this->boolean('is_active', true);
@@ -153,6 +160,10 @@ class UpdateUserRequest extends FormRequest
      */
     public function resolvedRole(): ?string
     {
+        if ($this->boolean('is_admin') && ($this->user()?->isAdmin() || $this->route('user')?->hasRole(Rbac::ADMIN_ROLE))) {
+            return Rbac::ADMIN_ROLE;
+        }
+
         $department = $this->input('department') ?: null;
         $designation = $this->input('designation') ?: null;
 
@@ -194,7 +205,9 @@ class UpdateUserRequest extends FormRequest
         return [
             'emp_id.unique' => 'That Employee ID is already in use.',
             'name.required' => 'Please enter a name.',
+            'name.regex' => 'Name must contain only letters and spaces (digits are not allowed).',
             'email.required' => 'Please enter an email address.',
+            'email.email' => 'Enter a valid email address with a reachable domain.',
             'email.unique' => 'That email address is already in use.',
             'password.min' => 'The password must be at least 8 characters.',
             'password.confirmed' => 'The two passwords do not match.',

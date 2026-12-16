@@ -136,11 +136,12 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
             return;
         }
 
-        // Single batch duplicate check across all leads (including soft-deleted) for email + phone
+        // Single batch duplicate check across active leads (excluding soft-deleted) for email + phone
         $existingEmailLookup = [];
         foreach (array_chunk(array_keys($emailsToCheck), 500) as $emailChunk) {
             $placeholders = implode(',', array_fill(0, count($emailChunk), '?'));
             $found = DB::table('leads')
+                ->whereNull('deleted_at')
                 ->whereRaw("LOWER(TRIM(email)) IN ({$placeholders})", $emailChunk)
                 ->pluck('email');
             foreach ($found as $existingEmail) {
@@ -153,6 +154,7 @@ class LeadsImport implements ToCollection, WithHeadingRow, WithChunkReading, Ski
             foreach (array_chunk(array_keys($phonesToCheck), 500) as $phoneChunk) {
                 $placeholders = implode(',', array_fill(0, count($phoneChunk), '?'));
                 $foundPhones = DB::table('leads')
+                    ->whereNull('deleted_at')
                     ->whereNotNull('phone')
                     ->where('phone', '!=', '')
                     ->whereRaw(

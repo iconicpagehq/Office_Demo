@@ -16,7 +16,8 @@ $yesNoMaybe = ['yes' => 'Yes', 'maybe' => 'Maybe later', 'no' => 'Not yet'];
 $yesNoPartial = ['yes' => 'Yes, complete', 'partial' => 'Partially', 'no' => 'Not yet'];
 $yesNoPlanned = ['yes' => 'Yes', 'planned' => 'Planned', 'no' => 'No'];
 $revenue = [
-    'below_1l' => 'Below ₹1,00,000',
+    'below_50k' => 'Below ₹50,000',
+    '50k_1l' => '₹50,000 – ₹1,00,000',
     '1l_5l' => '₹1,00,000 – ₹5,00,000',
     '5l_20l' => '₹5,00,000 – ₹20,00,000',
     '20l_1cr' => '₹20,00,000 – ₹1 Crore',
@@ -37,8 +38,7 @@ $orders = [
     '10k_plus' => '10,000+',
 ];
 $budget = [
-    'below_10k' => 'Below ₹10,000',
-    '10k_25k' => '₹10,000 – ₹25,000',
+    '15k_25k' => '₹15,000 – ₹25,000',
     '25k_50k' => '₹25,000 – ₹50,000',
     '50k_1l' => '₹50,000 – ₹1,00,000',
     '1l_3l' => '₹1,00,000 – ₹3,00,000',
@@ -80,7 +80,6 @@ return [
             'hint' => 'Brands selling directly to consumers through their own channels.',
             'questions' => [
                 'brand_story' => ['label' => 'Brand story', 'type' => 'textarea'],
-                'catalogue_link' => ['label' => 'Product catalogue link', 'type' => 'text'],
                 'best_sellers' => ['label' => 'Best-selling products', 'type' => 'text'],
                 'avg_price' => ['label' => 'Average selling price', 'type' => 'text'],
                 'aov' => ['label' => 'Average order value', 'type' => 'text'],
@@ -90,9 +89,30 @@ return [
                 'demographics' => ['label' => 'Customer demographics', 'type' => 'textarea'],
                 'repeat_rate' => ['label' => 'Repeat purchase rate', 'type' => 'text'],
                 'cac' => ['label' => 'Customer acquisition cost (CAC)', 'type' => 'text'],
+                'current_customer_acquisition' => ['label' => 'Current customer acquisition', 'type' => 'select', 'options' => [
+                    'website' => 'Website',
+                    'seller_platform' => 'Seller platform',
+                    'amazon' => 'Amazon',
+                    'instagram' => 'Via Instagram',
+                    'offline' => 'Offline',
+                    'other' => 'Other',
+                ]],
+                'has_offline_store' => ['label' => 'Do you have any offline store?', 'type' => 'select', 'options' => $yesNo],
+                'offline_store_revenue' => [
+                    'label' => 'Offline store monthly revenue',
+                    'type' => 'select',
+                    'options' => $revenue,
+                    'show_when' => ['field' => 'has_offline_store', 'equals' => 'yes'],
+                ],
                 'channels' => ['label' => 'Existing sales channels', 'type' => 'text', 'placeholder' => 'Website, Amazon, retail, WhatsApp'],
                 'ad_platforms' => ['label' => 'Advertising platforms in use', 'type' => 'text'],
-                'monthly_ad_spend' => ['label' => 'Monthly ad spend', 'type' => 'select', 'options' => $budget],
+                'tried_ads' => ['label' => 'Have you ever run paid ads before?', 'type' => 'select', 'options' => $yesNo],
+                'monthly_ad_spend' => [
+                    'label' => 'What was your average monthly ad spend?',
+                    'type' => 'select',
+                    'options' => $budget,
+                    'show_when' => ['field' => 'tried_ads', 'equals' => 'yes'],
+                ],
                 'roas' => ['label' => 'Current ROAS', 'type' => 'text', 'placeholder' => 'e.g. 3.2x'],
                 'scaling_priorities' => ['label' => 'Product scaling priorities', 'type' => 'textarea'],
                 'brand_challenge' => ['label' => 'Biggest challenges growing the brand', 'type' => 'textarea'],

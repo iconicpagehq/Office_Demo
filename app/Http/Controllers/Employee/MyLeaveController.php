@@ -10,6 +10,7 @@ use App\Models\LeaveType;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 class MyLeaveController extends Controller
@@ -42,14 +43,7 @@ class MyLeaveController extends Controller
         if ($balances->isEmpty()) {
             $types = LeaveType::where('is_active', true)->get();
             foreach ($types as $type) {
-                EmployeeLeaveBalance::firstOrCreate(
-                    ['user_id' => $user->id, 'leave_type_id' => $type->id, 'year' => now()->year],
-                    [
-                        'total_allocated' => $type->days_allowed_per_year,
-                        'used_days' => 0,
-                        'remaining_days' => $type->days_allowed_per_year,
-                    ]
-                );
+                EmployeeLeaveBalance::getOrCreateForUser($user->id, $type->id, now()->year);
             }
             $balances = EmployeeLeaveBalance::where('user_id', $user->id)
                 ->where('year', now()->year)
@@ -132,19 +126,46 @@ class MyLeaveController extends Controller
             }
         }
 
-        $leaveRequest = LeaveRequest::create([
-            'user_id' => $user->id,
-            'leave_type_id' => $validated['leave_type_id'],
-            'start_date' => $start->toDateString(),
-            'end_date' => $end->toDateString(),
-            'total_days' => $totalDays,
-            'is_half_day' => $isHalfDay,
-            'half_day_type' => $isHalfDay ? ($validated['half_day_type'] ?? 'first_half') : null,
-            'reason' => $validated['reason'],
-            'status' => 'pending',
-            'action_by' => null,
-            'action_at' => null,
-        ]);
+        $leaveType = LeaveType::findOrFail($validated['leave_type_id']);
+        $balance = EmployeeLeaveBalance::getOrCreateForUser($user->id, $leaveType->id, $start->year);
+        $available = max(0.0, (float) $balance->allocated_days - (float) $balance->used_days - (float) $balance->pending_days);
+
+        if ($available <= 0 || $totalDays > $available) {
+            $errorMessage = $available <= 0
+                ? "You have 0 {$leaveType->name} days remaining for {$start->year}."
+                : "You only have {$available} {$leaveType->name} day(s) remaining (requested {$totalDays}).";
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $errorMessage,
+                    'errors' => ['leave_type_id' => [$errorMessage]],
+                ], 422);
+            }
+
+            return redirect()->back()->withInput()->withErrors(['leave_type_id' => $errorMessage]);
+        }
+
+        $leaveRequest = DB::transaction(function () use ($user, $validated, $start, $end, $totalDays, $isHalfDay, $balance) {
+            $created = LeaveRequest::create([
+                'user_id' => $user->id,
+                'leave_type_id' => $validated['leave_type_id'],
+                'start_date' => $start->toDateString(),
+                'end_date' => $end->toDateString(),
+                'total_days' => $totalDays,
+                'is_half_day' => $isHalfDay,
+                'half_day_type' => $isHalfDay ? ($validated['half_day_type'] ?? 'first_half') : null,
+                'reason' => $validated['reason'],
+                'status' => 'pending',
+                'action_by' => null,
+                'action_at' => null,
+            ]);
+
+            $balance->pending_days = (float) $balance->pending_days + $totalDays;
+            $balance->save();
+
+            return $created;
+        });
 
         // The approvers need to know a request is waiting for them.
         app(\App\Services\NotificationDispatcher::class)

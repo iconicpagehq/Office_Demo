@@ -159,21 +159,32 @@ class ExpenseController extends Controller
             $data['receipt'] = $request->file('receipt')->store('expense-receipts', 'public');
         }
 
-        $data['user_id'] = Auth::id();
-        $data['status'] = 'pending';
+        $user = Auth::user();
+        $autoApprove = $user && ($user->isHr() || $user->isAdmin());
+
+        $data['user_id'] = $user->id;
+        $data['status'] = $autoApprove ? 'approved' : 'pending';
+        if ($autoApprove) {
+            $data['approved_by'] = $user->id;
+            $data['approved_at'] = now();
+        }
 
         $expense = Expense::create($data);
+
+        $message = $autoApprove
+            ? 'Expense recorded and approved.'
+            : 'Expense submitted successfully. Waiting for approval.';
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Expense submitted successfully. Waiting for approval.',
+                'message' => $message,
                 'data' => ['id' => $expense->id, 'redirect' => '/expenses/' . $expense->id],
             ], 201);
         }
 
         return redirect()->route('expenses.index')
-            ->with('success', 'Expense submitted successfully. Waiting for approval.');
+            ->with('success', $message);
     }
 
     /**

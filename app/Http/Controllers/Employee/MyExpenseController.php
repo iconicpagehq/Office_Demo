@@ -161,7 +161,7 @@ class MyExpenseController extends Controller
             'amount' => ['required', 'numeric', 'min:0.01', 'max:9999999.99'],
             'expense_date' => ['required', 'date', 'before_or_equal:today'],
             'description' => ['required', 'string', 'max:1000'],
-            'receipt' => ['nullable', 'file', 'mimes:jpeg,png,jpg,pdf,webp', 'max:10240'],
+            'receipt' => ['nullable', 'file', 'mimes:jpeg,png,jpg,gif,webp,pdf', 'max:10240'],
         ]);
 
         $receiptPath = null;
@@ -169,27 +169,36 @@ class MyExpenseController extends Controller
             $receiptPath = $request->file('receipt')->store('expense-receipts', 'public');
         }
 
+        $user = $request->user();
+        $autoApprove = $user->isHr();
+
         $expense = Expense::create([
-            'user_id' => $request->user()->id,
+            'user_id' => $user->id,
             'category_id' => $validated['category_id'],
             'ai_tool' => $validated['ai_tool'] ?? null,
             'amount' => $validated['amount'],
             'expense_date' => $validated['expense_date'],
             'description' => $validated['description'],
             'receipt' => $receiptPath,
-            'status' => 'pending',
+            'status' => $autoApprove ? 'approved' : 'pending',
+            'approved_by' => $autoApprove ? $user->id : null,
+            'approved_at' => $autoApprove ? now() : null,
         ]);
+
+        $message = $autoApprove
+            ? 'Expense recorded and approved.'
+            : 'Expense reimbursement request submitted successfully. Waiting for approval.';
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Expense reimbursement request submitted successfully. Waiting for approval.',
+                'message' => $message,
                 'data' => ['id' => $expense->id],
             ], 201);
         }
 
         return redirect()->route('my-expenses.index')
-            ->with('success', 'Expense reimbursement request submitted successfully. Waiting for admin approval.');
+            ->with('success', $message);
     }
 
     /**

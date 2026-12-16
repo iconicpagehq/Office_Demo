@@ -15,7 +15,7 @@ class BaseApiController extends Controller
      * @param int $code
      * @return JsonResponse
      */
-    public function sendResponse($result, $message, $code = 200)
+    public function sendResponse($result, $message = 'OK', $code = 200)
     {
         $response = [
             'success' => true,
