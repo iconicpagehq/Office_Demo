@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\EmailInboxUpdated;
 use App\Models\EmailMailbox;
 use App\Models\EmailMessage;
 use Carbon\Carbon;
@@ -165,6 +166,11 @@ class ImapInboxService
                 'last_error' => null,
                 'last_synced_at' => now(),
             ])->save();
+
+            try {
+                event(new EmailInboxUpdated((int) $mailbox->user_id, (int) $mailbox->id, $synced));
+            } catch (\Throwable) {
+            }
 
             return ['synced' => $synced, 'total' => $existsCount];
         } catch (\Throwable $e) {

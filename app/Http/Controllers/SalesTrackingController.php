@@ -65,7 +65,17 @@ class SalesTrackingController extends Controller
         $teamMembers = collect();
         $selectedEmployeeId = $request->input('employee_id');
 
-        if ($isManager) {
+        if ($user->isAdmin()) {
+            $teamMembers = User::query()
+                ->where('is_active', true)
+                ->where(function ($q) use ($user) {
+                    $q->where('id', $user->id)
+                        ->orWhereRaw('LOWER(department) = ?', ['sales'])
+                        ->orWhereHas('roles', fn ($r) => $r->whereIn('name', ['sales', 'sales_manager']));
+                })
+                ->orderBy('name')
+                ->get(['id', 'name', 'email', 'avatar', 'department', 'designation']);
+        } elseif ($isManager) {
             $teamIds = DataScope::teamIds($user);
             $teamMembers = User::query()
                 ->whereIn('id', $teamIds)
@@ -73,7 +83,7 @@ class SalesTrackingController extends Controller
                 ->orderBy('name')
                 ->get(['id', 'name', 'email', 'avatar', 'department', 'designation']);
 
-            if ($selectedEmployeeId && ! in_array((int) $selectedEmployeeId, $teamIds, true) && ! $user->isAdmin()) {
+            if ($selectedEmployeeId && ! in_array((int) $selectedEmployeeId, $teamIds, true)) {
                 $selectedEmployeeId = null;
             }
         } else {

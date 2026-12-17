@@ -62,44 +62,6 @@ class DashboardController extends BaseApiController
             ];
         }
 
-        // Admin renders Command Center only — skip standard dashboard queries completely.
-        if ($user->isAdmin()) {
-            return $this->sendResponse([
-                'user' => [
-                    'name' => $user->name,
-                    'first_name' => strtok($user->name ?? '', ' ') ?: $user->name,
-                    'is_admin' => true,
-                    'role_label' => 'Admin',
-                ],
-                'capabilities' => [
-                    'invoices' => $canInvoices,
-                    'expenses' => $canExpenses,
-                    'leads' => $canLeads,
-                    'customers' => $canCustomers,
-                    'followups' => $canFollowups,
-                    'tasks' => $canTasks,
-                    'my_attendance' => $canMyAttendance,
-                    'my_leaves' => $canMyLeaves,
-                    'my_expenses' => $canMyExpenses,
-                    'my_kyc' => $canMyKyc,
-                    'hr_stats' => $canHrStats,
-                ],
-                'shift' => $shift,
-                'taskSummary' => null,
-                'stats' => [],
-                'growth' => [],
-                'leadsByStatus' => [],
-                'invoicesByStatus' => [],
-                'monthlyPnL' => [],
-                'recentActivities' => [],
-                'upcomingFollowups' => [],
-                'topPayingCustomers' => [],
-                'hrStats' => null,
-                'adminCommandCenter' => $this->buildAdminCommandCenter($todayDate),
-                'links' => [],
-            ], 'Dashboard retrieved successfully.');
-        }
-
         $currentMonthStart = now()->startOfMonth()->toDateString();
         $currentMonthEnd = now()->endOfMonth()->toDateString();
         $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth()->toDateString();
@@ -263,9 +225,12 @@ class DashboardController extends BaseApiController
             ];
 
             $revGrowth = DB::table('invoice_payments')
+                ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
+                ->whereNotIn('invoices.status', ['cancelled'])
+                ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
                 ->selectRaw(
-                    'SUM(CASE WHEN payment_date BETWEEN ? AND ? THEN amount ELSE 0 END) as cur_rev, ' .
-                    'SUM(CASE WHEN payment_date BETWEEN ? AND ? THEN amount ELSE 0 END) as prev_rev',
+                    'SUM(CASE WHEN invoice_payments.payment_date BETWEEN ? AND ? THEN invoice_payments.amount ELSE 0 END) as cur_rev, ' .
+                    'SUM(CASE WHEN invoice_payments.payment_date BETWEEN ? AND ? THEN invoice_payments.amount ELSE 0 END) as prev_rev',
                     [$currentMonthStart, $currentMonthEnd, $prevMonthStart, $prevMonthEnd]
                 )
                 ->first();
@@ -273,8 +238,11 @@ class DashboardController extends BaseApiController
             $prevMonthRevenue = (float) ($revGrowth->prev_rev ?? 0);
 
             $revenueByMonth = DB::table('invoice_payments')
-                ->select(DB::raw(\App\Support\MonthExpression::for('payment_date').' as month'), DB::raw('SUM(amount) as total'))
-                ->where('payment_date', '>=', now()->subMonths(5)->startOfMonth()->toDateString())
+                ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
+                ->whereNotIn('invoices.status', ['cancelled'])
+                ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
+                ->select(DB::raw(\App\Support\MonthExpression::for('invoice_payments.payment_date').' as month'), DB::raw('SUM(invoice_payments.amount) as total'))
+                ->where('invoice_payments.payment_date', '>=', now()->subMonths(5)->startOfMonth()->toDateString())
                 ->groupBy('month')
                 ->pluck('total', 'month');
 
@@ -394,7 +362,7 @@ class DashboardController extends BaseApiController
             ];
         }
 
-        $adminCommandCenter = null;
+        $adminCommandCenter = $user->isAdmin() ? $this->buildAdminCommandCenter($todayDate) : null;
 
         return $this->sendResponse([
             'user' => [
@@ -772,5 +740,346 @@ class DashboardController extends BaseApiController
         }
 
         return round((($current - $previous) / abs($previous)) * 100, 1);
+    }
+
+    public function breakdown(Request $request)
+    {
+        $user = $request->user();
+        $metric = $request->string('metric')->trim()->value();
+        $monthStart = now()->startOfMonth()->toDateString();
+        $monthEnd = now()->endOfMonth()->toDateString();
+
+        $invoiceOwnerIds = null;
+        if (DataScope::scopeFor($user, 'invoices') !== DataScope::ALL) {
+            $invoiceOwnerIds = DataScope::scopeFor($user, 'invoices') === DataScope::TEAM
+                ? DataScope::teamIds($user)
+                : [$user->id];
+        }
+
+        if ($metric === 'revenue' || $metric === 'collected') {
+            abort_unless($user->can('invoices.view'), 403);
+
+            $query = DB::table('invoice_payments')
+                ->join('invoices', 'invoices.id', '=', 'invoice_payments.invoice_id')
+                ->leftJoin('customers', 'customers.id', '=', 'invoices.customer_id')
+                ->whereNotIn('invoices.status', ['cancelled'])
+                ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
+                ->orderByDesc('invoice_payments.payment_date')
+                ->orderByDesc('invoice_payments.id');
+
+            if ($metric === 'revenue') {
+                $query->whereBetween('invoice_payments.payment_date', [$monthStart, $monthEnd]);
+            }
+
+            $rows = $query->limit(50)->get([
+                'invoice_payments.id',
+                'invoice_payments.amount',
+                'invoice_payments.payment_date',
+                'invoices.id as invoice_id',
+                'invoices.invoice_number',
+                'customers.name as customer_name',
+            ])->map(fn ($r) => [
+                'id' => $r->id,
+                'primary' => $r->invoice_number ?: "Invoice #{$r->invoice_id}",
+                'secondary' => $r->customer_name ?: '—',
+                'meta' => $r->payment_date,
+                'amount' => (float) $r->amount,
+                'to' => "/invoices/{$r->invoice_id}",
+            ])->values();
+
+            return $this->sendResponse([
+                'title' => $metric === 'revenue' ? 'Revenue this month' : 'Payments collected',
+                'rows' => $rows,
+                'full_link' => '/invoices',
+            ]);
+        }
+
+        if ($metric === 'mrr') {
+            abort_unless(Navigation::can($user, 'customers.view'), 403);
+
+            $rows = Customer::query()
+                ->applyDataScope($user, 'customers')
+                ->where('status', 'active')
+                ->where('monthly_mrr', '>', 0)
+                ->orderByDesc('monthly_mrr')
+                ->limit(50)
+                ->get(['id', 'name', 'company', 'monthly_mrr'])
+                ->map(fn (Customer $c) => [
+                    'id' => $c->id,
+                    'primary' => $c->name,
+                    'secondary' => $c->company ?: 'Active client',
+                    'meta' => 'Monthly MRR',
+                    'amount' => (float) $c->monthly_mrr,
+                    'to' => "/customers/{$c->id}",
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => 'Monthly Recurring Revenue (MRR)',
+                'rows' => $rows,
+                'full_link' => '/customers',
+            ]);
+        }
+
+        if ($metric === 'work_booked_month') {
+            abort_unless($user->isAdmin(), 403);
+
+            $rows = Project::query()
+                ->with('customer:id,name')
+                ->where('status', '!=', 'archived')
+                ->whereBetween(DB::raw('COALESCE(start_date, DATE(created_at))'), [$monthStart, $monthEnd])
+                ->orderByDesc('deal_value')
+                ->limit(50)
+                ->get(['id', 'title', 'customer_id', 'client_name', 'deal_value', 'start_date', 'created_at'])
+                ->map(fn (Project $p) => [
+                    'id' => $p->id,
+                    'primary' => $p->title,
+                    'secondary' => $p->customer?->name ?? $p->client_name ?? '—',
+                    'meta' => optional($p->start_date ?? $p->created_at)->toDateString(),
+                    'amount' => (float) ($p->deal_value ?? 0),
+                    'to' => "/projects/{$p->id}",
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => 'Work booked · this month',
+                'rows' => $rows,
+                'full_link' => '/projects',
+            ]);
+        }
+
+        if ($metric === 'payment_booked_month') {
+            abort_unless($user->isAdmin(), 403);
+
+            $rows = DB::table('project_payments')
+                ->join('projects', 'projects.id', '=', 'project_payments.project_id')
+                ->leftJoin('customers', 'customers.id', '=', 'projects.customer_id')
+                ->where('projects.status', '!=', 'archived')
+                ->whereBetween('project_payments.payment_date', [$monthStart, $monthEnd])
+                ->orderByDesc('project_payments.payment_date')
+                ->orderByDesc('project_payments.id')
+                ->limit(50)
+                ->get([
+                    'project_payments.id',
+                    'project_payments.amount',
+                    'project_payments.payment_date',
+                    'projects.id as project_id',
+                    'projects.title as project_title',
+                    'customers.name as customer_name',
+                ])->map(fn ($r) => [
+                    'id' => $r->id,
+                    'primary' => $r->project_title,
+                    'secondary' => $r->customer_name ?: '—',
+                    'meta' => $r->payment_date,
+                    'amount' => (float) $r->amount,
+                    'to' => "/projects/{$r->project_id}",
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => 'Payment booked · this month',
+                'rows' => $rows,
+                'full_link' => '/projects',
+            ]);
+        }
+
+        if ($metric === 'pending_to_collect') {
+            abort_unless($user->isAdmin(), 403);
+
+            $rows = Project::query()
+                ->with(['customer:id,name', 'payments'])
+                ->where('status', '!=', 'archived')
+                ->get(['id', 'title', 'customer_id', 'client_name', 'deal_value'])
+                ->map(fn (Project $p) => [
+                    'id' => $p->id,
+                    'primary' => $p->title,
+                    'secondary' => $p->customer?->name ?? $p->client_name ?? '—',
+                    'meta' => 'Pending balance',
+                    'amount' => $p->paymentPending(),
+                    'to' => "/projects/{$p->id}",
+                ])
+                ->filter(fn ($row) => $row['amount'] > 0)
+                ->sortByDesc('amount')
+                ->take(50)
+                ->values();
+
+            return $this->sendResponse([
+                'title' => 'Pending to collect',
+                'rows' => $rows,
+                'full_link' => '/projects',
+            ]);
+        }
+
+        if ($metric === 'present_today') {
+            abort_unless($user->isAdmin() || ($user->can('attendance.view') && $user->can('leaves.view')), 403);
+
+            $rows = \App\Models\Attendance::query()
+                ->with('user:id,name,department')
+                ->whereDate('date', now()->toDateString())
+                ->whereIn('status', ['present', 'late', 'half_day'])
+                ->orderBy('check_in')
+                ->limit(50)
+                ->get()
+                ->map(fn ($a) => [
+                    'id' => $a->id,
+                    'primary' => $a->user?->name ?? 'Employee',
+                    'secondary' => $a->user?->department ?: 'Team',
+                    'meta' => ucfirst(str_replace('_', ' ', (string) $a->status)) . ($a->check_in ? ' · In ' . Carbon::parse($a->check_in)->format('h:i A') : ''),
+                    'to' => '/admin/attendance',
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => 'Present today',
+                'rows' => $rows,
+                'full_link' => '/admin/attendance',
+            ]);
+        }
+
+        if ($metric === 'pending_leaves') {
+            abort_unless($user->isAdmin() || $user->can('leaves.view'), 403);
+
+            $rows = \App\Models\LeaveRequest::query()
+                ->with(['user:id,name,department', 'leaveType:id,name'])
+                ->where('status', 'pending')
+                ->latest('created_at')
+                ->limit(50)
+                ->get()
+                ->map(fn ($l) => [
+                    'id' => $l->id,
+                    'primary' => $l->user?->name ?? 'Employee',
+                    'secondary' => $l->leaveType?->name ?? 'Leave',
+                    'meta' => "{$l->start_date?->toDateString()} ({$l->total_days}d)",
+                    'to' => '/admin/leaves',
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => 'Pending leaves',
+                'rows' => $rows,
+                'full_link' => '/admin/leaves',
+            ]);
+        }
+
+        if ($metric === 'outstanding' || $metric === 'overdue' || $metric === 'avg_invoice') {
+            abort_unless($user->can('invoices.view'), 403);
+
+            $paidSub = DB::table('invoice_payments')
+                ->select('invoice_id', DB::raw('SUM(amount) as paid_amount'))
+                ->groupBy('invoice_id');
+
+            $query = DB::table('invoices')
+                ->leftJoinSub($paidSub, 'p', fn ($join) => $join->on('p.invoice_id', '=', 'invoices.id'))
+                ->leftJoin('customers', 'customers.id', '=', 'invoices.customer_id')
+                ->whereNotIn('invoices.status', ['cancelled'])
+                ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds));
+
+            if ($metric === 'outstanding' || $metric === 'overdue') {
+                $query->whereNotIn('invoices.status', ['paid'])
+                    ->whereRaw('invoices.total_amount - COALESCE(p.paid_amount, 0) > 0');
+                if ($metric === 'overdue') {
+                    $query->whereDate('invoices.due_date', '<', now()->toDateString());
+                }
+            }
+
+            $rows = $query->orderByDesc('invoices.invoice_date')
+                ->orderByDesc('invoices.id')
+                ->limit(50)
+                ->get([
+                    'invoices.id',
+                    'invoices.invoice_number',
+                    'invoices.status',
+                    'invoices.total_amount',
+                    'invoices.due_date',
+                    'customers.name as customer_name',
+                    DB::raw('COALESCE(p.paid_amount, 0) as paid_amount'),
+                ])->map(fn ($r) => [
+                    'id' => $r->id,
+                    'primary' => $r->invoice_number ?: "Invoice #{$r->id}",
+                    'secondary' => $r->customer_name ?: '—',
+                    'meta' => ucfirst((string) $r->status) . ($r->due_date ? " · Due {$r->due_date}" : ''),
+                    'amount' => ($metric === 'outstanding' || $metric === 'overdue')
+                        ? max(0.0, (float) $r->total_amount - (float) $r->paid_amount)
+                        : (float) $r->total_amount,
+                    'to' => "/invoices/{$r->id}",
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => $metric === 'overdue' ? 'Overdue invoices' : ($metric === 'outstanding' ? 'Outstanding invoices' : 'Invoices'),
+                'rows' => $rows,
+                'full_link' => '/invoices',
+            ]);
+        }
+
+        if ($metric === 'leads') {
+            abort_unless(Navigation::can($user, 'leads.view'), 403);
+
+            $rows = Lead::query()
+                ->applyDataScope($user, 'leads')
+                ->with('assignee:id,name')
+                ->latest('id')
+                ->limit(50)
+                ->get(['id', 'name', 'company', 'phone', 'status', 'assigned_to'])
+                ->map(fn (Lead $l) => [
+                    'id' => $l->id,
+                    'primary' => $l->name ?: 'Lead',
+                    'secondary' => $l->company ?: ($l->phone ?: '—'),
+                    'meta' => ucwords(str_replace('_', ' ', (string) $l->status)) . ($l->assignee ? " · {$l->assignee->name}" : ''),
+                    'to' => "/leads/{$l->id}",
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => 'Leads',
+                'rows' => $rows,
+                'full_link' => '/leads',
+            ]);
+        }
+
+        if ($metric === 'customers') {
+            abort_unless(Navigation::can($user, 'customers.view'), 403);
+
+            $rows = Customer::query()
+                ->applyDataScope($user, 'customers')
+                ->latest('id')
+                ->limit(50)
+                ->get(['id', 'name', 'company', 'email', 'status'])
+                ->map(fn (Customer $c) => [
+                    'id' => $c->id,
+                    'primary' => $c->name,
+                    'secondary' => $c->company ?: ($c->email ?: '—'),
+                    'meta' => ucfirst((string) $c->status),
+                    'to' => "/customers/{$c->id}",
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => 'Customers',
+                'rows' => $rows,
+                'full_link' => '/customers',
+            ]);
+        }
+
+        if ($metric === 'expenses' || $metric === 'profit') {
+            abort_unless($user->can('expenses.view'), 403);
+
+            $rows = Expense::query()
+                ->applyDataScope($user, 'expenses')
+                ->with(['category:id,name', 'user:id,name'])
+                ->where('status', 'approved')
+                ->whereBetween('expense_date', [$monthStart, $monthEnd])
+                ->latest('expense_date')
+                ->limit(50)
+                ->get()
+                ->map(fn (Expense $e) => [
+                    'id' => $e->id,
+                    'primary' => $e->description ?: ($e->category?->name ?? 'Expense'),
+                    'secondary' => $e->user?->name ?? '—',
+                    'meta' => $e->expense_date?->toDateString() ?? '',
+                    'amount' => (float) $e->amount,
+                    'to' => "/expenses/{$e->id}",
+                ])->values();
+
+            return $this->sendResponse([
+                'title' => $metric === 'profit' ? 'This month expenses (Profit = Revenue − Expenses)' : 'Expenses this month',
+                'rows' => $rows,
+                'full_link' => $metric === 'profit' ? '/finance' : '/expenses',
+            ]);
+        }
+
+        return $this->sendResponse(['title' => 'Details', 'rows' => [], 'full_link' => null]);
     }
 }

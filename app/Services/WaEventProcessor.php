@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\WaInboxUpdated;
 use App\Models\Lead;
 use App\Models\LeadActivity;
 use App\Models\MarketingSuppression;
@@ -234,6 +235,7 @@ class WaEventProcessor
 
         // After the opt-out, so a contact who said STOP is not pinged as a lead.
         $this->notifications->waMessageReceived($conversation, $message, $lead === null);
+        $this->broadcastWaUpdate('message', $conversation->id, $message->id, $digits);
     }
 
     private function storeInboundMedia(array $item, string $type, ?string $mime, ?string $name): ?string
@@ -450,7 +452,8 @@ class WaEventProcessor
                 'sent_at' => now(),
             ])->save();
 
-            $this->threads->register($claimed, $pushName);
+            $conversation = $this->threads->register($claimed, $pushName);
+            $this->broadcastWaUpdate('message', $conversation->id, $claimed->id, $digits);
 
             return;
         }
@@ -487,6 +490,8 @@ class WaEventProcessor
         if ($customer !== null) {
             $conversation->contact?->forceFill(['customer_id' => $customer->id])->save();
         }
+
+        $this->broadcastWaUpdate('message', $conversation->id, $message->id, $digits);
     }
 
     /**
@@ -539,6 +544,7 @@ class WaEventProcessor
 
                     $message->logDeliveryFailure('Rejected by WhatsApp.');
                     $this->notifications->waSendFailed($message);
+                    $this->broadcastWaUpdate('receipt', null, $message->id, $message->phone);
                 }
 
                 continue;
@@ -548,7 +554,16 @@ class WaEventProcessor
                 // The chat list shows a tick for the last line only, so the
                 // snapshot has to move with the receipt.
                 $this->threads->refreshSnapshot($message);
+                $this->broadcastWaUpdate('receipt', null, $message->id, $message->phone);
             }
+        }
+    }
+
+    private function broadcastWaUpdate(string $kind, ?int $conversationId, ?int $messageId, ?string $phone): void
+    {
+        try {
+            event(new WaInboxUpdated($kind, $conversationId, $messageId, $phone));
+        } catch (\Throwable) {
         }
     }
 

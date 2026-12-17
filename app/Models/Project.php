@@ -83,6 +83,11 @@ class Project extends Model
         return $this->hasMany(ProjectDeliverable::class)->orderByDesc('id');
     }
 
+    public function updates(): HasMany
+    {
+        return $this->hasMany(ProjectUpdate::class)->orderByDesc('id');
+    }
+
     public function members()
     {
         return $this->belongsToMany(User::class, 'project_members')
@@ -321,24 +326,56 @@ class Project extends Model
             $ownerIds = $isManager
                 ? array_map('intval', \App\Rbac\DataScope::teamIds($user))
                 : [(int) $user->id];
+            $adminIds = self::adminUserIds();
 
-            return $query->where(function ($q) use ($ownerIds, $user) {
+            return $query->where(function ($q) use ($ownerIds, $adminIds, $user) {
                 $q->whereIn('created_by', $ownerIds)
-                  ->orWhereHas('customer', function ($cq) use ($ownerIds) {
-                      $cq->whereIn('customers.assigned_to', $ownerIds)
-                         ->orWhereIn('customers.created_by', $ownerIds)
-                         ->orWhereHas('convertedLeads', function ($lq) use ($ownerIds) {
-                             $lq->whereIn('leads.assigned_to', $ownerIds)
-                                ->orWhere(function ($lq2) use ($ownerIds) {
-                                    $lq2->whereNull('leads.assigned_to')
-                                        ->whereIn('leads.created_by', $ownerIds);
-                                });
-                         });
+                  ->orWhere(function ($customerScope) use ($ownerIds, $adminIds) {
+                      if ($adminIds !== []) {
+                          $customerScope->where(function ($notAdmin) use ($adminIds) {
+                              $notAdmin->whereNull('created_by')
+                                  ->orWhereNotIn('created_by', $adminIds);
+                          });
+                      }
+
+                      $customerScope->whereHas('customer', function ($cq) use ($ownerIds) {
+                          $cq->whereIn('customers.assigned_to', $ownerIds)
+                             ->orWhereIn('customers.created_by', $ownerIds)
+                             ->orWhereHas('convertedLeads', function ($lq) use ($ownerIds) {
+                                 $lq->whereIn('leads.assigned_to', $ownerIds)
+                                    ->orWhere(function ($lq2) use ($ownerIds) {
+                                        $lq2->whereNull('leads.assigned_to')
+                                            ->whereIn('leads.created_by', $ownerIds);
+                                    });
+                             });
+                      });
                   })
-                  ->orWhereHas('members', fn ($mq) => $mq->whereIn('users.id', $ownerIds))
-                  ->orWhereHas('tasks', function ($tq) use ($ownerIds, $user) {
-                      $tq->whereIn('assigned_to', $ownerIds)
-                         ->orWhereIn('assigned_by', $ownerIds)
+                  ->orWhere(function ($memberScope) use ($ownerIds, $adminIds, $user) {
+                      if ($adminIds !== []) {
+                          $memberScope->where(function ($notAdmin) use ($adminIds) {
+                              $notAdmin->whereNull('created_by')
+                                  ->orWhereNotIn('created_by', $adminIds);
+                          });
+                      }
+                      $memberScope->whereHas('members', fn ($mq) => $mq->whereIn('users.id', $ownerIds));
+                  })
+                  ->orWhereHas('members', fn ($mq) => $mq->where('users.id', $user->id))
+                  ->orWhere(function ($taskScope) use ($ownerIds, $adminIds, $user) {
+                      if ($adminIds !== []) {
+                          $taskScope->where(function ($notAdmin) use ($adminIds) {
+                              $notAdmin->whereNull('created_by')
+                                  ->orWhereNotIn('created_by', $adminIds);
+                          });
+                      }
+                      $taskScope->whereHas('tasks', function ($tq) use ($ownerIds, $user) {
+                          $tq->whereIn('assigned_to', $ownerIds)
+                             ->orWhereIn('assigned_by', $ownerIds)
+                             ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
+                      });
+                  })
+                  ->orWhereHas('tasks', function ($tq) use ($user) {
+                      $tq->where('assigned_to', $user->id)
+                         ->orWhere('assigned_by', $user->id)
                          ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
                   });
             });
@@ -380,7 +417,7 @@ class Project extends Model
                 return true;
             }
 
-            if ($this->customer_id) {
+            if ($this->customer_id && ! $this->isCreatedByAdmin()) {
                 $matchesCustomer = Customer::query()
                     ->where('id', $this->customer_id)
                     ->where(function ($cq) use ($ownerIds) {
@@ -449,7 +486,7 @@ class Project extends Model
             return true;
         }
 
-        if ($user->isSales() && $user->isManager() && $this->customer_id) {
+        if ($user->isSales() && $user->isManager() && $this->customer_id && ! $this->isCreatedByAdmin()) {
             $teamIds = array_map('intval', \App\Rbac\DataScope::teamIds($user));
             if ($this->created_by && in_array((int) $this->created_by, $teamIds, true)) {
                 return true;
@@ -469,6 +506,19 @@ class Project extends Model
         }
 
         return false;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private static function adminUserIds(): array
+    {
+        return array_map('intval', User::role(\App\Rbac\Rbac::ADMIN_ROLE)->pluck('id')->all());
+    }
+
+    private function isCreatedByAdmin(): bool
+    {
+        return $this->created_by !== null && in_array((int) $this->created_by, self::adminUserIds(), true);
     }
 
     /**

@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Api\BaseApiController;
+use App\Http\Controllers\ClientPortal\OnboardingController as PortalOnboardingController;
 use App\Http\Requests\StoreCustomerRequest;
 use App\Http\Requests\UpdateCustomerRequest;
 use App\Http\Resources\CustomerResource;
+use App\Models\ClientProfile;
 use App\Models\Customer;
 use App\Models\CustomerActivity;
 use App\Models\CustomerContact;
@@ -17,6 +19,7 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class CustomerController extends BaseApiController
@@ -1001,5 +1004,234 @@ class CustomerController extends BaseApiController
             'pending' => $effectivePending,
             'percent' => $percent,
         ];
+    }
+
+    /**
+     * Fetch client onboarding profile + questionnaire for a customer (Staff read access).
+     */
+    public function onboarding(Request $request, Customer $customer, PortalOnboardingController $onboarding)
+    {
+        $this->authorize('view', $customer);
+
+        $portalUser = $this->resolveOnboardingPortalUser($customer);
+
+        if (! $portalUser) {
+            return $this->sendResponse([
+                'has_portal_user' => false,
+                'portal_user' => null,
+                'completed' => false,
+                'completed_at' => null,
+                'profile' => null,
+                'answers' => [],
+                'business_types' => config('client_onboarding.business_types'),
+                'objectives' => config('client_onboarding.objectives'),
+                'services' => config('client_onboarding.services'),
+                'budgets' => config('client_onboarding.budgets'),
+                'channels' => config('client_onboarding.channels'),
+                'update_frequencies' => config('client_onboarding.update_frequencies'),
+                'approval_turnarounds' => config('client_onboarding.approval_turnarounds'),
+                'shoots' => config('client_onboarding.shoots'),
+                'previous_marketing' => config('client_onboarding.previous_marketing'),
+            ], 'No client portal account linked to this customer yet.');
+        }
+
+        $options = $onboarding->options($portalUser);
+
+        return $this->sendResponse([
+            'has_portal_user' => true,
+            'portal_user' => [
+                'id' => $portalUser->id,
+                'name' => $portalUser->name,
+                'email' => $portalUser->email,
+            ],
+            'completed_at' => optional($portalUser->clientProfile?->completed_at)->toIso8601String(),
+            ...$options,
+        ], 'Customer onboarding loaded.');
+    }
+
+    /**
+     * Update client onboarding profile + questionnaire for a customer (Staff write access).
+     */
+    public function updateOnboarding(Request $request, Customer $customer, PortalOnboardingController $onboarding)
+    {
+        $this->authorize('update', $customer);
+
+        $portalUser = $this->resolveOnboardingPortalUser($customer);
+        if (! $portalUser) {
+            return $this->sendError('Link a Client Portal account to this customer before editing onboarding details.', [], 422);
+        }
+
+        $types = array_keys(config('client_onboarding.business_types', []));
+        $objectives = array_keys(config('client_onboarding.objectives', []));
+        $services = array_keys(config('client_onboarding.services', []));
+
+        $validated = $request->validate([
+            'name' => ['nullable', 'string', 'max:150'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'designation' => ['nullable', 'string', 'max:100'],
+            'business_type' => ['nullable', Rule::in($types)],
+            'business_type_other' => ['nullable', 'string', 'max:150'],
+            'company_name' => ['nullable', 'string', 'max:150'],
+            'website' => ['nullable', 'string', 'max:255'],
+            'gst_number' => ['nullable', 'string', 'max:30'],
+            'address' => ['nullable', 'string', 'max:500'],
+            'city' => ['nullable', 'string', 'max:100'],
+            'state' => ['nullable', 'string', 'max:100'],
+            'postal_code' => ['nullable', 'string', 'max:20'],
+            'country' => ['nullable', 'string', 'max:100'],
+            'billing_name' => ['nullable', 'string', 'max:150'],
+            'billing_email' => ['nullable', 'email', 'max:255'],
+            'billing_phone' => ['nullable', 'string', 'max:30'],
+            'preferred_contact' => ['nullable', Rule::in(array_keys(config('client_onboarding.channels', [])))],
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'owner_name' => ['nullable', 'string', 'max:150'],
+            'contact_person' => ['nullable', 'string', 'max:150'],
+            'business_email' => ['nullable', 'email', 'max:255'],
+            'whatsapp_number' => ['nullable', 'string', 'max:30'],
+            'instagram' => ['nullable', 'string', 'max:255'],
+            'facebook' => ['nullable', 'string', 'max:255'],
+            'linkedin' => ['nullable', 'string', 'max:255'],
+            'youtube' => ['nullable', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:2000'],
+            'products_services' => ['nullable', 'string', 'max:2000'],
+            'years_operating' => ['nullable', 'string', 'max:100'],
+            'uniqueness' => ['nullable', 'string', 'max:1000'],
+            'ideal_customers' => ['nullable', 'string', 'max:2000'],
+            'business_goals' => ['nullable', 'string', 'max:2000'],
+            'objectives' => ['nullable', 'array'],
+            'objectives.*' => [Rule::in($objectives)],
+            'priorities' => ['nullable', 'array', 'max:3'],
+            'priorities.*' => [Rule::in($objectives)],
+            'services' => ['nullable', 'array'],
+            'services.*' => [Rule::in($services)],
+            'monthly_budget' => ['nullable', Rule::in(array_keys(config('client_onboarding.budgets', [])))],
+            'ads_budget' => ['nullable', Rule::in(array_keys(config('client_onboarding.budgets', [])))],
+            'shoots' => ['nullable', Rule::in(array_keys(config('client_onboarding.shoots', [])))],
+            'previous_marketing' => ['nullable', Rule::in(array_keys(config('client_onboarding.previous_marketing', [])))],
+            'previous_results' => ['nullable', 'string', 'max:2000'],
+            'expectations' => ['nullable', 'string', 'max:2000'],
+            'timeline' => ['nullable', 'string', 'max:150'],
+            'success_90' => ['nullable', 'string', 'max:2000'],
+            'asset_logo' => ['nullable', 'string', 'max:500'],
+            'asset_brand_guidelines' => ['nullable', 'string', 'max:500'],
+            'asset_company_profile' => ['nullable', 'string', 'max:500'],
+            'asset_product_images' => ['nullable', 'string', 'max:500'],
+            'asset_testimonials' => ['nullable', 'string', 'max:500'],
+            'competitors' => ['nullable', 'string', 'max:1000'],
+            'competitor_websites' => ['nullable', 'string', 'max:1000'],
+            'competitor_instagram' => ['nullable', 'string', 'max:1000'],
+            'inspiring_brands' => ['nullable', 'string', 'max:1000'],
+            'campaign_references' => ['nullable', 'string', 'max:1000'],
+            'likes_about_brands' => ['nullable', 'string', 'max:1000'],
+            'dislikes' => ['nullable', 'string', 'max:1000'],
+            'avoid_communication' => ['nullable', 'string', 'max:1000'],
+            'primary_contact' => ['nullable', 'string', 'max:150'],
+            'approver' => ['nullable', 'string', 'max:150'],
+            'update_frequency' => ['nullable', Rule::in(array_keys(config('client_onboarding.update_frequencies', [])))],
+            'approval_turnaround' => ['nullable', Rule::in(array_keys(config('client_onboarding.approval_turnarounds', [])))],
+            'meeting_availability' => ['nullable', 'string', 'max:500'],
+            'upcoming_launches' => ['nullable', 'string', 'max:1000'],
+            'important_dates' => ['nullable', 'string', 'max:1000'],
+            'advertising_restrictions' => ['nullable', 'string', 'max:1000'],
+            'other_challenges' => ['nullable', 'string', 'max:1000'],
+            'anything_else' => ['nullable', 'string', 'max:2000'],
+            'business' => ['nullable', 'array'],
+        ]);
+
+        if (! empty($validated['name']) && $validated['name'] !== $portalUser->name) {
+            $portalUser->forceFill(['name' => $validated['name']])->save();
+        }
+
+        $profile = ClientProfile::firstOrNew(['user_id' => $portalUser->id]);
+        $existingQ = is_array($profile->questionnaire) ? $profile->questionnaire : [];
+
+        $profileFields = [
+            'phone', 'designation', 'business_type', 'company_name', 'website', 'gst_number',
+            'address', 'city', 'state', 'postal_code', 'country', 'billing_name',
+            'billing_email', 'billing_phone', 'preferred_contact', 'notes',
+        ];
+        foreach ($profileFields as $field) {
+            if (array_key_exists($field, $validated)) {
+                $profile->{$field} = is_string($validated[$field]) && trim($validated[$field]) === ''
+                    ? null
+                    : $validated[$field];
+            }
+        }
+
+        $textKeys = [
+            'owner_name', 'contact_person', 'business_email', 'whatsapp_number', 'business_type_other',
+            'instagram', 'facebook', 'linkedin', 'youtube', 'description', 'products_services',
+            'years_operating', 'uniqueness', 'ideal_customers', 'business_goals',
+            'monthly_budget', 'ads_budget', 'shoots', 'previous_marketing', 'previous_results',
+            'expectations', 'timeline', 'success_90', 'asset_logo', 'asset_brand_guidelines',
+            'asset_company_profile', 'asset_product_images', 'asset_testimonials',
+            'competitors', 'competitor_websites', 'competitor_instagram', 'inspiring_brands',
+            'campaign_references', 'likes_about_brands', 'dislikes', 'avoid_communication',
+            'primary_contact', 'approver', 'update_frequency', 'approval_turnaround',
+            'meeting_availability', 'upcoming_launches', 'important_dates',
+            'advertising_restrictions', 'other_challenges', 'anything_else',
+        ];
+        foreach ($textKeys as $key) {
+            if (array_key_exists($key, $validated)) {
+                $val = $validated[$key];
+                $existingQ[$key] = is_string($val) && trim($val) === '' ? null : $val;
+            }
+        }
+
+        foreach (['objectives', 'priorities', 'services'] as $arrKey) {
+            if (array_key_exists($arrKey, $validated)) {
+                $existingQ[$arrKey] = array_values(array_unique($validated[$arrKey] ?? []));
+            }
+        }
+
+        if (array_key_exists('business', $validated) && is_array($validated['business'])) {
+            $bizType = $profile->business_type;
+            $bizOut = [];
+            foreach ($validated['business'] as $k => $v) {
+                $cleanKey = $bizType && str_starts_with((string) $k, "{$bizType}_")
+                    ? substr((string) $k, strlen("{$bizType}_"))
+                    : (string) $k;
+                if (is_string($v) && trim($v) !== '') {
+                    $bizOut[$cleanKey] = trim($v);
+                }
+            }
+            $existingQ['business'] = $bizOut;
+        }
+
+        $profile->questionnaire = $existingQ;
+        $profile->save();
+
+        CustomerActivity::create([
+            'customer_id' => $customer->id,
+            'user_id' => $request->user()->id,
+            'action' => 'onboarding_updated',
+            'title' => 'Onboarding form updated',
+            'description' => 'Updated client onboarding profile details.',
+        ]);
+
+        $portalUser->refresh()->load('clientProfile');
+
+        return $this->sendResponse([
+            'has_portal_user' => true,
+            'portal_user' => [
+                'id' => $portalUser->id,
+                'name' => $portalUser->name,
+                'email' => $portalUser->email,
+            ],
+            'completed_at' => optional($portalUser->clientProfile?->completed_at)->toIso8601String(),
+            ...$onboarding->options($portalUser),
+        ], 'Customer onboarding updated.');
+    }
+
+    private function resolveOnboardingPortalUser(Customer $customer): ?User
+    {
+        $users = $customer->portalUsers()->with('clientProfile')->get();
+        if ($users->isEmpty()) {
+            return null;
+        }
+
+        return $users->first(fn (User $u) => $u->clientProfile?->completed_at !== null)
+            ?? $users->first(fn (User $u) => $u->clientProfile !== null)
+            ?? $users->first();
     }
 }

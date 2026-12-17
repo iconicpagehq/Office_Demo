@@ -92,15 +92,20 @@ class LeadSheetController extends BaseApiController
         $totalLeadsAcrossCards = 0;
         $totalWonAcrossCards = 0;
 
+        $teamIds = $user->isManager() && ! $user->isAdmin()
+            ? DataScope::teamIds($user)
+            : [$user->id];
+
         foreach ($sheets as $sheet) {
             $key = (string) $sheet->id;
             $agg = $sheetAgg[$key] ?? ['counts' => [], 'latest_update' => null];
             $leadUsers = $sheetAssigneesFromLeads[$key] ?? [];
 
-            // Non-admin/non-manager staff only see sheets assigned to them or containing their leads
-            if (! $user->isAdmin() && ! $user->isManager()) {
-                $isExplicitAssignee = $sheet->assignees->contains('id', $user->id);
-                if (! $isExplicitAssignee && empty($agg['counts']) && (int) $sheet->created_by !== (int) $user->id) {
+            // Only Admins see every sheet. Managers & staff only see sheets created by/assigned to them (or their team) or containing visible leads.
+            if (! $user->isAdmin()) {
+                $isTeamAssignee = $sheet->assignees->pluck('id')->map(fn ($id) => (int) $id)->intersect($teamIds)->isNotEmpty();
+                $isTeamCreator = in_array((int) $sheet->created_by, $teamIds, true);
+                if (! $isTeamAssignee && ! $isTeamCreator && empty($agg['counts'])) {
                     continue;
                 }
             }
@@ -206,6 +211,10 @@ class LeadSheetController extends BaseApiController
         $this->authorize('create', Lead::class);
         $user = $request->user();
         abort_unless($user->isAdmin() || $user->isManager(), 403, 'Only Managers and Admins can edit lead sheets.');
+        if (! $user->isAdmin()) {
+            $teamIds = DataScope::teamIds($user);
+            abort_unless(in_array((int) $leadSheet->created_by, $teamIds, true), 403, 'You cannot edit an Admin lead sheet.');
+        }
 
         $validated = $request->validate([
             'name' => 'required|string|max:140',
@@ -268,6 +277,11 @@ class LeadSheetController extends BaseApiController
     public function destroy(Request $request, LeadSheet $leadSheet)
     {
         $this->authorize('delete', Lead::class);
+        $user = $request->user();
+        if (! $user->isAdmin()) {
+            $teamIds = DataScope::teamIds($user);
+            abort_unless(in_array((int) $leadSheet->created_by, $teamIds, true), 403, 'You cannot delete an Admin lead sheet.');
+        }
 
         $leadSheet->delete();
 

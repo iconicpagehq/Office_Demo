@@ -39,6 +39,8 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
     Route::get('bootstrap', [\App\Http\Controllers\Api\BootstrapController::class, 'index']);
     Route::get('dashboard', [\App\Http\Controllers\Api\DashboardController::class, 'index'])
         ->middleware('permission:dashboard.view');
+    Route::get('dashboard/breakdown', [\App\Http\Controllers\Api\DashboardController::class, 'breakdown'])
+        ->middleware('permission:dashboard.view');
 
     Route::get('/user', function (Request $request) {
         return $request->user();
@@ -166,6 +168,9 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
     Route::match(['put', 'patch'], 'projects/{project}', [\App\Http\Controllers\ProjectController::class, 'update'])->whereNumber('project');
     Route::delete('projects/{project}', [\App\Http\Controllers\ProjectController::class, 'destroy'])->whereNumber('project');
     Route::post('projects/{project}/deliver', [\App\Http\Controllers\ProjectController::class, 'toggleDelivered'])->whereNumber('project');
+    Route::post('projects/{project}/client-update', [\App\Http\Controllers\ProjectController::class, 'updateClientUpdate'])->whereNumber('project');
+    Route::post('projects/{project}/updates', [\App\Http\Controllers\ProjectController::class, 'storeUpdate'])->whereNumber('project');
+    Route::delete('projects/{project}/updates/{update}', [\App\Http\Controllers\ProjectController::class, 'destroyUpdate'])->whereNumber('project')->whereNumber('update');
     Route::post('projects/{project}/archive', [\App\Http\Controllers\ProjectController::class, 'toggleArchive'])->whereNumber('project');
     Route::post('projects/{project}/payments', [\App\Http\Controllers\ProjectController::class, 'storePayment'])->whereNumber('project');
     Route::delete('projects/{project}/payments/{payment}', [\App\Http\Controllers\ProjectController::class, 'destroyPayment'])->whereNumber('project')->whereNumber('payment');
@@ -229,6 +234,10 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
         ->whereNumber('customer')->middleware('permission:customers.view');
     Route::delete('customers/{customer}/payments/{payment}', [\App\Http\Controllers\Api\CustomerController::class, 'destroyPayment'])
         ->whereNumber('customer')->whereNumber('payment')->middleware('permission:customers.view');
+    Route::get('customers/{customer}/onboarding', [\App\Http\Controllers\Api\CustomerController::class, 'onboarding'])
+        ->whereNumber('customer')->middleware('permission:customers.view');
+    Route::put('customers/{customer}/onboarding', [\App\Http\Controllers\Api\CustomerController::class, 'updateOnboarding'])
+        ->whereNumber('customer')->middleware('permission:customers.edit');
 
     // ---- Invoices -----------------------------------------------------------
     Route::get('invoices', [\App\Http\Controllers\InvoiceController::class, 'index'])

@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Models\ProjectDeliverable;
 use App\Models\ProjectMilestone;
 use App\Models\ProjectPayment;
+use App\Models\ProjectUpdate;
 use App\Models\Task;
 use App\Models\User;
 use App\Rbac\AuditLogger;
@@ -517,6 +518,8 @@ class ProjectController extends Controller
             ])->values()->all();
         }
 
+        $project->load(['updates.author:id,name,avatar']);
+
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
@@ -546,6 +549,19 @@ class ProjectController extends Controller
                         'approved_by' => $d->approver?->name,
                     ])->values(),
                     'team' => $team,
+                    'updates' => $project->updates->map(fn (ProjectUpdate $u) => [
+                        'id' => $u->id,
+                        'body' => $u->body,
+                        'client_visible' => (bool) $u->client_visible,
+                        'created_at' => optional($u->created_at)->toIso8601String(),
+                        'created_human' => optional($u->created_at)->diffForHumans(),
+                        'can_delete' => (int) $u->user_id === (int) $user->id || $project->canBeManagedBy($user),
+                        'author' => $u->author ? [
+                            'id' => $u->author->id,
+                            'name' => $u->author->name,
+                            'avatar_url' => $u->author->avatar_url,
+                        ] : null,
+                    ])->values(),
                     'employees' => $employees->map(fn (User $u) => [
                         'id' => $u->id,
                         'name' => $u->name,
@@ -1237,6 +1253,8 @@ class ProjectController extends Controller
         $title = $project->title;
         $project->delete();
 
+        $project->load(['updates.author:id,name,avatar']);
+
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
@@ -1332,5 +1350,136 @@ class ProjectController extends Controller
             ->sortBy(fn ($m) => ($m['role'] === 'lead' ? '0_' : '1_') . strtolower((string) $m['name']))
             ->values()
             ->all();
+    }
+
+    /**
+     * Allow any authorized project participant (Admin, Manager, or assigned Employee)
+     * to post a client-facing progress update for the Client Portal.
+     */
+    public function updateClientUpdate(Request $request, Project $project)
+    {
+        $user = $request->user();
+        abort_unless($project->canBeAccessedBy($user), 403, 'You do not have access to update this project.');
+
+        $validated = $request->validate([
+            'client_update' => ['required', 'string', 'max:5000'],
+        ]);
+
+        $body = trim($validated['client_update']);
+
+        $project->updates()->create([
+            'user_id' => $user->id,
+            'body' => $body,
+            'client_visible' => true,
+        ]);
+
+        $project->forceFill([
+            'client_update' => $body,
+            'client_updated_at' => now(),
+        ])->save();
+
+        AuditLogger::record('project_client_portal_updated', 'projects', $project->getKey(), null, [
+            'client_update' => $project->client_update,
+            'client_updated_at' => $project->client_updated_at?->toDateTimeString(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Client portal update posted.',
+            'data' => [
+                'client_update' => $project->client_update,
+                'client_updated_at' => $project->client_updated_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * Add a new progress update to a project's update feed.
+     * Any authorized project participant (Admin, Manager, or assigned Team Member) can post.
+     */
+    public function storeUpdate(Request $request, Project $project)
+    {
+        $user = $request->user();
+        abort_unless($project->canBeAccessedBy($user), 403, 'You do not have access to update this project.');
+
+        $validated = $request->validate([
+            'body' => ['required', 'string', 'max:5000'],
+            'client_visible' => ['nullable', 'boolean'],
+        ]);
+
+        $body = trim($validated['body']);
+        $clientVisible = array_key_exists('client_visible', $validated)
+            ? (bool) $validated['client_visible']
+            : true;
+
+        $update = $project->updates()->create([
+            'user_id' => $user->id,
+            'body' => $body,
+            'client_visible' => $clientVisible,
+        ]);
+
+        if ($clientVisible) {
+            $project->forceFill([
+                'client_update' => $body,
+                'client_updated_at' => now(),
+            ])->save();
+        }
+
+        AuditLogger::record('project_update_added', 'projects', $project->getKey(), null, [
+            'update_id' => $update->id,
+            'client_visible' => $clientVisible,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Project update posted.',
+            'data' => [
+                'update' => [
+                    'id' => $update->id,
+                    'body' => $update->body,
+                    'client_visible' => (bool) $update->client_visible,
+                    'created_at' => optional($update->created_at)->toIso8601String(),
+                    'created_human' => optional($update->created_at)->diffForHumans(),
+                    'can_delete' => true,
+                    'author' => [
+                        'id' => $user->id,
+                        'name' => $user->name,
+                        'avatar_url' => $user->avatar_url,
+                    ],
+                ],
+                'client_update' => $project->client_update,
+                'client_updated_at' => $project->client_updated_at?->toIso8601String(),
+            ],
+        ], 201);
+    }
+
+    /**
+     * Delete a project progress update (author or project manager/admin).
+     */
+    public function destroyUpdate(Request $request, Project $project, ProjectUpdate $update)
+    {
+        $user = $request->user();
+        if ((int) $update->project_id !== (int) $project->id) {
+            abort(404);
+        }
+
+        $isAuthor = (int) $update->user_id === (int) $user->id;
+        abort_unless($isAuthor || $project->canBeManagedBy($user), 403, 'You cannot delete this update.');
+
+        $wasClientVisible = (bool) $update->client_visible;
+        $update->delete();
+
+        if ($wasClientVisible) {
+            $latestVisible = $project->updates()->where('client_visible', true)->first();
+            $project->forceFill([
+                'client_update' => $latestVisible?->body,
+                'client_updated_at' => $latestVisible?->created_at,
+            ])->save();
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Project update deleted.',
+        ]);
     }
 }

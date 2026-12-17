@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\ProjectTaskUpdated;
 use App\Http\Controllers\Concerns\RespondsJson;
 use App\Models\Customer;
 use App\Models\Department;
@@ -458,6 +459,7 @@ class TaskController extends Controller
         }
 
         $task = $taskService->createTask($request->user(), $validated);
+        $this->broadcastProjectTask($task, 'created');
         $task->load(['subtasks' => fn ($q) => $q->with('assignee:id,name,avatar')->orderBy('sort_order')->orderBy('id')])
             ->loadCount([
                 'subtasks',
@@ -577,6 +579,7 @@ class TaskController extends Controller
         ]);
 
         $task = $taskService->updateTask($task, $request->user(), $validated);
+        $this->broadcastProjectTask($task, 'updated');
 
         return $this->jsonOrRedirect(
             $request,
@@ -883,6 +886,7 @@ class TaskController extends Controller
             isset($validated['progress']) ? (int) $validated['progress'] : null,
             $validated['comment'] ?? null
         );
+        $this->broadcastProjectTask($task, 'status_updated');
 
         if ($request->wantsJson() || $request->ajax()) {
             return response()->json([
@@ -908,6 +912,7 @@ class TaskController extends Controller
         $this->authorize('update', $task);
 
         $completed = $task->toggleCompleted();
+        $this->broadcastProjectTask($task, 'toggled');
         $label = $completed ? 'completed' : 're-opened';
 
         // The parent checkbox owns the checklist: completing or reopening the
@@ -960,7 +965,15 @@ class TaskController extends Controller
         $this->authorize('delete', $task);
 
         $title = $task->title;
+        $projectId = $task->project_id ? (int) $task->project_id : null;
+        $taskId = (int) $task->id;
         $task->delete();
+        if ($projectId !== null) {
+            try {
+                event(new ProjectTaskUpdated($projectId, $taskId, 'deleted'));
+            } catch (\Throwable) {
+            }
+        }
 
         return $this->jsonOrRedirect(
             $request,
@@ -1171,5 +1184,17 @@ class TaskController extends Controller
                 'created_at' => optional($r->created_at)->toIso8601String(),
             ])->values(),
         ];
+    }
+
+    private function broadcastProjectTask(Task $task, string $action): void
+    {
+        if (! $task->project_id) {
+            return;
+        }
+
+        try {
+            event(new ProjectTaskUpdated((int) $task->project_id, (int) $task->id, $action));
+        } catch (\Throwable) {
+        }
     }
 }

@@ -41,7 +41,10 @@ class SpaContext
             'initials' => self::initials($user->name ?? ''),
             'designation' => $user->designation
                 ? ucwords($user->designation)
-                : ($user->getRoleNames()->first() ? ucfirst($user->getRoleNames()->first()) : 'Member'),
+                : ($user->getRoleNames()->first() ? ucwords(str_replace('_', ' ', $user->getRoleNames()->first())) : 'Member'),
+            'role' => $user->getRoleNames()->first()
+                ? ucwords(str_replace('_', ' ', $user->getRoleNames()->first()))
+                : null,
             'department' => $user->department ? ucfirst($user->department) : null,
             'is_admin' => $user->isAdmin(),
             'permissions' => self::permissions($user),

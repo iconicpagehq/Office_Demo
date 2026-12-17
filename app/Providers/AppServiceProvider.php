@@ -21,7 +21,9 @@ use App\Policies\ServicePolicy;
 use App\Policies\RolePolicy;
 use App\Policies\UserPolicy;
 use App\Rbac\Rbac;
+use App\Events\UserNotificationCreated;
 use Carbon\Carbon;
+use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
@@ -57,6 +59,24 @@ class AppServiceProvider extends ServiceProvider
         // Set default timezone to Asia/Kolkata (IST)
         Carbon::setLocale('en');
         date_default_timezone_set(config('app.timezone'));
+
+        Event::listen(NotificationSent::class, function (NotificationSent $event): void {
+            if ($event->channel !== 'database') {
+                return;
+            }
+            $userId = (int) ($event->notifiable->getKey() ?? 0);
+            if ($userId <= 0) {
+                return;
+            }
+            $payload = is_array($event->response) ? $event->response : [];
+            if (empty($payload) && method_exists($event->notification, 'toArray')) {
+                $payload = (array) $event->notification->toArray($event->notifiable);
+            }
+            try {
+                event(new UserNotificationCreated($userId, $payload));
+            } catch (\Throwable) {
+            }
+        });
 
         $this->registerAdminGate();
         $this->registerPolicies();
