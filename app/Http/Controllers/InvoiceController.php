@@ -819,6 +819,8 @@ class InvoiceController extends Controller
             'invoice_date' => optional($invoice->invoice_date)->toDateString(),
             'due_date' => optional($invoice->due_date)->toDateString(),
             'total_amount' => (float) $invoice->total_amount,
+            'paid_amount' => (float) $invoice->getPaidAmount(),
+            'remaining_amount' => (float) $invoice->getRemainingAmount(),
             'status' => $invoice->status,
             'is_overdue' => $invoice->isOverdue(),
             'is_recurring' => (bool) $invoice->is_recurring,

@@ -113,7 +113,7 @@ class WaLeadWhatsappController extends Controller
         if (! in_array($this->extensionOf($name), $this->allowedExtensions(), true)) {
             return response()->json([
                 'success' => false,
-                'message' => 'WhatsApp sends images, documents and spreadsheets. That file type is not allowed.',
+                'message' => 'That file type is not allowed for WhatsApp. Supported: images, videos, audio, PDFs, documents, spreadsheets, and ZIP.',
             ], 422);
         }
 

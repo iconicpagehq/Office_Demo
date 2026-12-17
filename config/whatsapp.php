@@ -33,7 +33,7 @@ return [
     // the private local disk and streamed to the gateway by the queue worker,
     // so the request itself never waits on WhatsApp.
     'media_max_kb' => (int) env('WA_MEDIA_MAX_KB', 16384),
-    'media_mimes' => env('WA_MEDIA_MIMES', 'jpg,jpeg,png,webp,gif,pdf,doc,docx,xls,xlsx,csv,pptx,txt'),
+    'media_mimes' => env('WA_MEDIA_MIMES', 'jpg,jpeg,jfif,png,webp,gif,avif,heic,heif,bmp,svg,pdf,doc,docx,xls,xlsx,csv,ppt,pptx,txt,rtf,odt,ods,zip,mp4,mov,webm,mp3,ogg,wav,m4a,aac'),
 
     /*
     | Campaign pacing, CRM side. The gateway enforces its own minimum gap and a
