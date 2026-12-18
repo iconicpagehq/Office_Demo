@@ -965,6 +965,10 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
         Route::post('{avatarFrame}', [\App\Http\Controllers\FrameCollectionController::class, 'equip'])
             ->whereNumber('avatarFrame');
     });
+    Route::prefix('profile/xp')->name('xp.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\ProfileXpController::class, 'index']);
+        Route::put('options', [\App\Http\Controllers\ProfileXpController::class, 'updateOptions']);
+    });
     Route::get('arena', [\App\Http\Controllers\PerformanceArenaController::class, 'index']);
     Route::get('arena/hall-of-fame', [\App\Http\Controllers\PerformanceArenaController::class, 'hallOfFame']);
 
@@ -1021,6 +1025,15 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
             ->whereNumber('award')->middleware('permission:recognitions.manage');
         Route::post('recognitions/{award}/revoke', [\App\Http\Controllers\Admin\RecognitionController::class, 'revoke'])
             ->whereNumber('award')->middleware('permission:recognitions.manage');
+
+        Route::get('xp', [\App\Http\Controllers\Admin\XpController::class, 'index'])
+            ->middleware('permission:xp_rules.view');
+        Route::put('xp/rules/{xpRule}', [\App\Http\Controllers\Admin\XpController::class, 'updateRule'])
+            ->whereNumber('xpRule')->middleware('permission:xp_rules.edit');
+        Route::put('xp/levels/{xpLevel}', [\App\Http\Controllers\Admin\XpController::class, 'updateLevel'])
+            ->whereNumber('xpLevel')->middleware('permission:xp_rules.edit');
+        Route::post('xp/adjust', [\App\Http\Controllers\Admin\XpController::class, 'adjust'])
+            ->middleware('permission:xp_adjust');
     });
 
     // ---- Finance (Company Project Finance + All-Over Company Ledger) ---------

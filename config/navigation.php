@@ -313,6 +313,12 @@ return [
                     'permission' => null,
                     'active' => ['profile.frames.*'],
                 ],
+                [
+                    'label' => 'XP Points & Options',
+                    'icon' => 'M13 2L3 14h9l-1 8 10-12h-9l1-8z',
+                    'url' => '/profile/xp',
+                    'permission' => null,
+                ],
 
             ],
         ],
@@ -521,6 +527,11 @@ return [
                             'route' => 'admin.gamification.frames.index',
                             'permission' => 'avatar_frames.view',
                             'active' => ['admin.gamification.frames.*'],
+                        ],
+                        [
+                            'label' => 'XP Points',
+                            'url' => '/admin/gamification/xp',
+                            'permission' => 'xp_rules.view',
                         ],
                         [
                             'label' => 'Recognition',

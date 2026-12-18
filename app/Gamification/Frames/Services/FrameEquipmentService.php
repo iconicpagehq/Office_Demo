@@ -4,6 +4,7 @@ namespace App\Gamification\Frames\Services;
 
 use App\Gamification\Frames\Models\AvatarFrame;
 use App\Gamification\Frames\Models\EmployeeUnlockedFrame;
+use App\Gamification\Frames\Models\FrameEquipmentHistory;
 use App\Models\User;
 use App\Rbac\AuditLogger;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +40,14 @@ class FrameEquipmentService
             'user_id' => $user->id,
             'avatar_frame_id' => $frame->id,
         ], $user->id);
+        FrameEquipmentHistory::create([
+            'user_id' => $user->id,
+            'avatar_frame_id' => $frame->id,
+            'action' => 'equip',
+            'source' => 'employee',
+            'changed_by' => $user->id,
+            'created_at' => now(),
+        ]);
         app(FrameDisplayResolver::class)->forget($user);
 
         return $unlock;
@@ -82,6 +91,14 @@ class FrameEquipmentService
         User::query()->whereKey($user->id)->update(['equipped_avatar_frame_id' => $frame->id]);
         $user->forceFill(['equipped_avatar_frame_id' => $frame->id])->syncOriginalAttribute('equipped_avatar_frame_id');
         $user->setRelation('equippedFrame', $frame);
+        FrameEquipmentHistory::create([
+            'user_id' => $user->id,
+            'avatar_frame_id' => $frame->id,
+            'action' => 'auto_equip',
+            'source' => 'auto_upgrade',
+            'changed_by' => null,
+            'created_at' => now(),
+        ]);
         app(FrameDisplayResolver::class)->forget($user);
     }
 

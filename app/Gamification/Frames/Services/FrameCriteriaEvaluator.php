@@ -23,6 +23,7 @@ class FrameCriteriaEvaluator
         'achievement_count',
         'achievement_slug',
         'performance_score',
+        'xp_points',
         'consistent_performance_periods',
         'ranking_top',
         'recognition_type',
@@ -55,6 +56,11 @@ class FrameCriteriaEvaluator
 
         return match ($type) {
             'default' => $this->result(true, 1, 1, 100, 'Default frame'),
+            'xp_points' => $this->countResult(
+                (int) app(\App\Gamification\Points\Services\XpLedgerService::class)->summary($user)['total_xp'],
+                (int) ($criteria['min'] ?? $criteria['count'] ?? 100),
+                'XP points earned'
+            ),
             'verified_task_count' => $this->countResult(
                 (int) $data['verified']['verified_task_count'],
                 (int) ($criteria['count'] ?? 1),
