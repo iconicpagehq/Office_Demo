@@ -34,7 +34,7 @@ class ProjectController extends Controller
             ->forUser($user)
             ->with([
                 'customer:id,name,company',
-                'members:id,name,avatar,department,designation',
+                'members:id,name,email,avatar,department,designation',
                 'payments',
             ])
             ->orderBy('title')
@@ -63,8 +63,8 @@ class ProjectController extends Controller
 
         $cards = $projects->map(function (Project $project) use ($user, $canViewFinance, $periodStart, &$overviewCounts, &$memberRosterMap) {
             $taskQuery = $project->tasks()->with([
-                'assignee:id,name,avatar,department,designation',
-                'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar,department,designation')->orderBy('sort_order')->orderBy('id'),
+                'assignee:id,name,email,avatar,department,designation',
+                'subtasks' => fn ($q) => $q->with('assignee:id,name,email,avatar,department,designation')->orderBy('sort_order')->orderBy('id'),
             ]);
 
             $canSeeAllClientProjectTasks = $user->isAdmin() || ($user->isSales() && $project->customer_id !== null);
@@ -340,7 +340,7 @@ class ProjectController extends Controller
                 'creator',
                 'workLogs',
                 'attachments.user',
-                'subtasks' => fn ($q) => $q->with('assignee:id,name,avatar,department,designation')->orderBy('sort_order')->orderBy('id'),
+                'subtasks' => fn ($q) => $q->with('assignee:id,name,email,avatar,department,designation')->orderBy('sort_order')->orderBy('id'),
             ])
             ->withCount([
                 'subtasks',

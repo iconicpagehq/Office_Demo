@@ -40,12 +40,12 @@ class SpaContext
             'avatar_url' => $user->avatar_url,
             'initials' => self::initials($user->name ?? ''),
             'designation' => $user->designation
-                ? ucwords($user->designation)
+                ? (\App\Rbac\Designation::forDepartment($user->department)[strtolower($user->designation)] ?? $user->designation)
                 : ($user->getRoleNames()->first() ? ucwords(str_replace('_', ' ', $user->getRoleNames()->first())) : 'Member'),
             'role' => $user->getRoleNames()->first()
                 ? ucwords(str_replace('_', ' ', $user->getRoleNames()->first()))
                 : null,
-            'department' => $user->department ? ucfirst($user->department) : null,
+            'department' => $user->department ?: null,
             'is_admin' => $user->isAdmin(),
             'permissions' => self::permissions($user),
             'frame' => FrameDisplayPayload::fromDisplay(
