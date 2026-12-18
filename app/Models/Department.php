@@ -178,6 +178,16 @@ class Department extends Model
         return 'name';
     }
 
+    public function resolveRouteBinding($value, $field = null)
+    {
+        if ($field === null && ctype_digit((string) $value)) {
+            return $this->where('id', (int) $value)->first()
+                ?? $this->where($this->getRouteKeyName(), $value)->first();
+        }
+
+        return parent::resolveRouteBinding($value, $field);
+    }
+
     /**
      * The user who manages this department.
      */
