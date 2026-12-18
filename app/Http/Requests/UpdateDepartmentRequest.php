@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Rbac\Rbac;
 use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
@@ -20,7 +21,10 @@ class UpdateDepartmentRequest extends FormRequest
 
     public function rules(): array
     {
+        $department = $this->route('department');
+
         return [
+            'name' => ['sometimes', 'required', 'string', 'max:100', 'regex:/^[\pL\pN\s&-]+$/u', Rule::unique('departments', 'name')->ignore($department?->id)],
             'description' => ['nullable', 'string', 'max:255'],
 
             'manager_id' => ['nullable', 'integer', Rule::exists('users', 'id')],
@@ -30,6 +34,15 @@ class UpdateDepartmentRequest extends FormRequest
             'designation_items.*.level' => ['nullable', 'string', 'max:100'],
             'is_active' => ['sometimes', 'boolean'],
         ];
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if ($this->filled('name')) {
+            $this->merge([
+                'name' => Str::of($this->input('name'))->trim()->squish()->value(),
+            ]);
+        }
     }
 
     public function withValidator(Validator $validator): void

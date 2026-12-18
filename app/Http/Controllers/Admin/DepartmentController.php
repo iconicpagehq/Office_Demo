@@ -239,8 +239,10 @@ class DepartmentController extends Controller
         $this->authorizePermission('departments.edit');
 
         $data = $request->validated();
+        $oldName = $department->name;
 
         $updateData = [
+            'name' => $data['name'] ?? $department->name,
             'description' => $data['description'] ?? null,
             'manager_id' => $data['manager_id'] ?? null,
             'is_active' => $request->boolean('is_active', true),
@@ -252,19 +254,38 @@ class DepartmentController extends Controller
             $updateData['levels'] = $levels;
         }
 
-        $department->fill($updateData)->save();
+        DB::transaction(function () use ($department, $updateData, $oldName) {
+            $department->fill($updateData)->save();
 
-        // Sync users.manager_id for members of this department when Department Head changes
-        $newManagerId = $department->manager_id;
-        User::where('department', $department->name)
-            ->when($newManagerId, fn ($q) => $q->where('id', '!=', $newManagerId))
-            ->update(['manager_id' => $newManagerId]);
+            if ($oldName !== $department->name) {
+                $oldLower = strtolower($oldName);
+                $newLower = strtolower($department->name);
 
-        if ($newManagerId) {
-            User::where('id', $newManagerId)
-                ->where('department', $department->name)
-                ->update(['manager_id' => null]);
-        }
+                User::whereRaw('LOWER(department) = ?', [$oldLower])->update(['department' => $department->name]);
+                \App\Models\Task::whereRaw('LOWER(department) = ?', [$oldLower])->update(['department' => $department->name]);
+                \App\Models\Project::whereRaw('LOWER(department) = ?', [$oldLower])->update(['department' => $department->name]);
+
+                if ($oldLower !== $newLower) {
+                    Role::where('name', $oldLower)->where('guard_name', Rbac::GUARD)->update(['name' => $newLower]);
+                    if (\Illuminate\Support\Facades\Schema::hasTable('role_module_scopes')) {
+                        DB::table('role_module_scopes')->where('role_name', $oldLower)->update(['role_name' => $newLower]);
+                    }
+                    app(PermissionRegistrar::class)->forgetCachedPermissions();
+                }
+            }
+
+            // Sync users.manager_id for members of this department when Department Head changes
+            $newManagerId = $department->manager_id;
+            User::where('department', $department->name)
+                ->when($newManagerId, fn ($q) => $q->where('id', '!=', $newManagerId))
+                ->update(['manager_id' => $newManagerId]);
+
+            if ($newManagerId) {
+                User::where('id', $newManagerId)
+                    ->where('department', $department->name)
+                    ->update(['manager_id' => null]);
+            }
+        });
 
         // Ensure the matching role exists in the roles table
         $this->ensureDepartmentRoleExists($department);
