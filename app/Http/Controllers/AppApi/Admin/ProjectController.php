@@ -5,7 +5,9 @@ namespace App\Http\Controllers\AppApi\Admin;
 use App\Http\Controllers\Api\BaseApiController;
 use App\Http\Controllers\AppApi\Concerns\ApiHelpers;
 use App\Http\Controllers\AppApi\Concerns\SerializesDomain;
+use App\Http\Controllers\ProjectController as WebProjectController;
 use App\Models\Project;
+use App\Models\ProjectUpdate;
 use App\Models\Task;
 use Illuminate\Http\Request;
 
@@ -130,6 +132,38 @@ class ProjectController extends BaseApiController
             $tasks->getCollection()->map(fn (Task $task) => $this->taskPayload($task))->values()->all(),
             'Project tasks loaded.'
         );
+    }
+
+    public function updates(Request $request, Project $project)
+    {
+        $project = Project::query()->forUser($request->user())->findOrFail($project->id);
+
+        $updates = $project->updates()
+            ->with('author:id,name,avatar')
+            ->latest('id')
+            ->paginate($this->perPage($request));
+
+        return $this->paginated(
+            $updates,
+            $updates->getCollection()->map(fn (ProjectUpdate $u) => [
+                'id' => $u->id,
+                'body' => $u->body,
+                'client_visible' => (bool) $u->client_visible,
+                'created_at' => $this->iso($u->created_at),
+                'author' => $this->userBrief($u->author),
+            ])->values()->all(),
+            'Project updates loaded.'
+        );
+    }
+
+    public function storeUpdate(Request $request, Project $project, WebProjectController $webProjects)
+    {
+        return $webProjects->storeUpdate($request, $project);
+    }
+
+    public function destroyUpdate(Request $request, Project $project, ProjectUpdate $update, WebProjectController $webProjects)
+    {
+        return $webProjects->destroyUpdate($request, $project, $update);
     }
 
     private function validateProject(Request $request, bool $partial): array

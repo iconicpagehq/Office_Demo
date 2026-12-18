@@ -1,0 +1,129 @@
+<?php
+
+namespace App\Http\Controllers\AppApi\Staff;
+
+use App\Http\Controllers\Api\BaseApiController;
+use App\Http\Controllers\AppApi\Concerns\ApiHelpers;
+use App\Http\Controllers\AppApi\Concerns\SerializesDomain;
+use App\Models\Task;
+use App\Services\TaskService;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+class TaskController extends BaseApiController
+{
+    use ApiHelpers, SerializesDomain;
+
+    public function index(Request $request)
+    {
+        $query = Task::query()
+            ->forUser($request->user())
+            ->with(['assignee', 'creator', 'project']);
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->query('status'));
+        }
+
+        if ($request->filled('priority')) {
+            $query->where('priority', $request->query('priority'));
+        }
+
+        if ($request->filled('project_id')) {
+            $query->where('project_id', $request->integer('project_id'));
+        }
+
+        if ($request->boolean('mine_only')) {
+            $query->where('assigned_to', $request->user()->id);
+        }
+
+        if ($request->filled('search')) {
+            $search = $request->query('search');
+            $query->where(function ($inner) use ($search) {
+                $inner->where('title', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%");
+            });
+        }
+
+        $tasks = $query->orderByRaw("CASE
+            WHEN status = 'in_progress' THEN 1
+            WHEN status = 'open' THEN 2
+            WHEN status = 'in_review' THEN 3
+            WHEN status = 'completed' THEN 4
+            ELSE 5 END")
+            ->orderBy('due_date')
+            ->latest('id')
+            ->paginate($this->perPage($request));
+
+        return $this->paginated(
+            $tasks,
+            $tasks->getCollection()->map(fn (Task $task) => $this->taskPayload($task))->values()->all(),
+            'Tasks loaded.'
+        );
+    }
+
+    public function stats(Request $request)
+    {
+        $base = Task::query()->forUser($request->user());
+
+        return $this->sendResponse([
+            'total' => (clone $base)->count(),
+            'open' => (clone $base)->where('status', 'open')->count(),
+            'in_progress' => (clone $base)->where('status', 'in_progress')->count(),
+            'in_review' => (clone $base)->where('status', 'in_review')->count(),
+            'completed' => (clone $base)->where('status', 'completed')->count(),
+            'overdue' => (clone $base)->whereNotIn('status', ['completed', 'cancelled'])
+                ->whereNotNull('due_date')
+                ->whereDate('due_date', '<', today())
+                ->count(),
+        ], 'Task stats loaded.');
+    }
+
+    public function show(Request $request, Task $task)
+    {
+        $task = Task::query()
+            ->forUser($request->user())
+            ->with(['assignee', 'creator', 'project', 'comments.user'])
+            ->findOrFail($task->id);
+
+        return $this->sendResponse($this->taskPayload($task, true), 'Task loaded.');
+    }
+
+    public function updateStatus(Request $request, Task $task, TaskService $taskService)
+    {
+        $task = Task::query()->forUser($request->user())->findOrFail($task->id);
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::in(array_keys(Task::STATUSES))],
+        ]);
+
+        $task = $taskService->updateStatus(
+            $task,
+            $validated['status'],
+            $request->user()->id,
+            $request->user()->isAdmin()
+        );
+
+        return $this->sendResponse(
+            $this->taskPayload($task->load(['assignee', 'creator', 'project'])),
+            'Task status updated.'
+        );
+    }
+
+    public function addComment(Request $request, Task $task, TaskService $taskService)
+    {
+        $task = Task::query()->forUser($request->user())->findOrFail($task->id);
+
+        $validated = $request->validate([
+            'comment' => 'required|string|max:5000',
+        ]);
+
+        $comment = $taskService->addComment($task, $validated['comment'], $request->user()->id);
+
+        return $this->sendResponse([
+            'id' => $comment->id,
+            'comment' => $comment->comment,
+            'user' => $this->userBrief($request->user()),
+            'created_at' => $this->iso($comment->created_at),
+        ], 'Comment added.', 201);
+    }
+}

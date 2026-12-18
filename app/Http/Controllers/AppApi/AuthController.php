@@ -60,7 +60,7 @@ class AuthController extends BaseApiController
         if ($role === null) {
             AuditLogger::recordAuth('app_login_wrong_role', $user->getKey(), ['email' => $email]);
 
-            return $this->sendError('This app is available to administrators and client portal users only.', [], 403);
+            return $this->sendError('Your account does not have an active workspace role assigned. Please contact an administrator.', [], 403);
         }
 
         if ($role === 'client' && ! $this->portalAccess->canAccess($user)) {
@@ -78,8 +78,8 @@ class AuthController extends BaseApiController
             'token_type' => 'Bearer',
             'role' => $role,
             'user' => $this->userPayload($user->loadMissing('clientProfile'), true),
-            'onboarding_complete' => $role === 'admin' ? true : ($user->clientProfile?->completed_at !== null),
-            'home' => $role === 'admin' ? 'admin' : 'client',
+            'onboarding_complete' => $role === 'client' ? ($user->clientProfile?->completed_at !== null) : true,
+            'home' => $role,
         ], 'Signed in successfully.');
     }
 
@@ -87,9 +87,9 @@ class AuthController extends BaseApiController
     {
         $user = $request->user()->loadMissing('clientProfile');
 
-        $unread = $user->isAdmin()
-            ? app(NotificationFeed::class)->unreadCount($user)
-            : $user->unreadNotifications()->count();
+        $unread = $user->isClientReportingUser() && ! $user->isAdmin()
+            ? $user->unreadNotifications()->count()
+            : app(NotificationFeed::class)->unreadCount($user);
 
         return $this->sendResponse([
             'user' => $this->userPayload($user, true),
@@ -251,6 +251,10 @@ class AuthController extends BaseApiController
 
         if ($user->isClientReportingUser()) {
             return 'client';
+        }
+
+        if ($user->roles()->exists()) {
+            return 'staff';
         }
 
         return null;

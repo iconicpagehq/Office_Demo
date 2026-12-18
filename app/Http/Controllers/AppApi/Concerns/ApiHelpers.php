@@ -43,7 +43,12 @@ trait ApiHelpers
     protected function userPayload(User $user, bool $withPortal = false): array
     {
         $isAdmin = $user->isAdmin();
-        $profile = $user->relationLoaded('clientProfile') ? $user->clientProfile : $user->clientProfile;
+        $isClient = $user->isClientReportingUser() && ! $isAdmin;
+        $isStaff = ! $isAdmin && ! $isClient;
+        $role = $isAdmin ? 'admin' : ($isClient ? 'client' : 'staff');
+        $profile = $isClient
+            ? ($user->relationLoaded('clientProfile') ? $user->clientProfile : $user->clientProfile)
+            : null;
 
         $payload = [
             'id' => $user->id,
@@ -52,14 +57,23 @@ trait ApiHelpers
             'avatar_url' => $user->avatar_url,
             'designation' => $user->designation,
             'department' => $user->department,
-            'role' => $isAdmin ? 'admin' : 'client',
+            'role' => $role,
+            'staff_role' => $isClient ? null : ($user->getRoleNames()->first() ?? $role),
             'is_admin' => $isAdmin,
-            'is_client' => ! $isAdmin,
-            'onboarding_complete' => $isAdmin ? true : ($profile?->completed_at !== null),
+            'is_staff' => $isStaff,
+            'is_manager' => $user->isManager(),
+            'is_sales' => $user->isSales(),
+            'is_hr' => $user->isHr(),
+            'is_client' => $isClient,
+            'onboarding_complete' => $isClient ? ($profile?->completed_at !== null) : true,
             'created_at' => $this->iso($user->created_at),
         ];
 
-        if ($withPortal && ! $isAdmin) {
+        if (! $isClient) {
+            $payload['permissions'] = $user->getAllPermissions()->pluck('name')->values()->all();
+        }
+
+        if ($withPortal && $isClient) {
             $payload['portal_customers'] = $user->portalCustomers()
                 ->where('customers.status', 'active')
                 ->where('customers.portal_enabled', true)

@@ -3,16 +3,19 @@
 use App\Http\Controllers\AppApi\Admin;
 use App\Http\Controllers\AppApi\AuthController;
 use App\Http\Controllers\AppApi\Client;
+use App\Http\Controllers\AppApi\DeviceTokenController;
 use App\Http\Controllers\AppApi\NotificationController;
+use App\Http\Controllers\AppApi\Staff;
 use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
-| Android App API (v1)
+| Mobile App API (v1)
 |--------------------------------------------------------------------------
 |
-| Exactly two roles are supported by this surface:
+| Supported roles:
 |   - admin  : full staff workspace (Spatie role `admin`)
+|   - staff  : managers, sales, HR, and employees (non-client Spatie roles)
 |   - client : client portal (Spatie role `client_reporting`)
 |
 | Every route answers with the { success, data, message } envelope. Bearer
@@ -31,7 +34,7 @@ Route::prefix('v1')->name('app.')->group(function () {
         'data' => [
             'name' => config('app.name'),
             'version' => 'v1',
-            'roles' => ['admin', 'client'],
+            'roles' => ['admin', 'staff', 'client'],
             'server_time' => now()->toIso8601String(),
         ],
         'message' => 'App metadata.',
@@ -70,8 +73,16 @@ Route::prefix('v1')->name('app.')->group(function () {
         Route::post('notifications/{id}/unread', [NotificationController::class, 'markAsUnread']);
         Route::delete('notifications/{id}', [NotificationController::class, 'destroy']);
 
+        // Push notification device tokens (FCM / APNs)
+        Route::get('devices', [DeviceTokenController::class, 'index']);
+        Route::post('devices/register', [DeviceTokenController::class, 'register']);
+        Route::post('devices/unregister', [DeviceTokenController::class, 'unregister']);
+        Route::delete('devices/{deviceToken}', [DeviceTokenController::class, 'destroy'])->whereNumber('deviceToken');
+
         // ---- Admin ---------------------------------------------------------
         Route::prefix('admin')->name('admin.')->middleware('role:admin')->group(function () {
+            Route::get('dashboard', [Admin\DashboardController::class, 'index']);
+            Route::get('dashboard/breakdown', [Admin\DashboardController::class, 'breakdown']);
             Route::get('lookups', [Admin\LookupController::class, 'index']);
             Route::get('lookups/enums', [Admin\LookupController::class, 'enums']);
             Route::get('lookups/customers', [Admin\LookupController::class, 'customers']);
@@ -109,6 +120,9 @@ Route::prefix('v1')->name('app.')->group(function () {
             Route::put('projects/{project}', [Admin\ProjectController::class, 'update']);
             Route::delete('projects/{project}', [Admin\ProjectController::class, 'destroy']);
             Route::get('projects/{project}/tasks', [Admin\ProjectController::class, 'tasks']);
+            Route::get('projects/{project}/updates', [Admin\ProjectController::class, 'updates']);
+            Route::post('projects/{project}/updates', [Admin\ProjectController::class, 'storeUpdate']);
+            Route::delete('projects/{project}/updates/{update}', [Admin\ProjectController::class, 'destroyUpdate'])->whereNumber('update');
 
             // Tasks
             Route::get('tasks', [Admin\TaskController::class, 'index']);
@@ -159,6 +173,64 @@ Route::prefix('v1')->name('app.')->group(function () {
             Route::delete('content/media/{media}', [Admin\ContentController::class, 'deleteMedia']);
             Route::get('content/media/{media}', [Admin\ContentController::class, 'previewMedia']);
             Route::get('content/media/{media}/download', [Admin\ContentController::class, 'downloadMedia']);
+        });
+
+        // ---- Staff (Admin, Manager, Sales, HR, Employee) -------------------
+        Route::prefix('staff')->name('staff.')->middleware('staff')->group(function () {
+            Route::get('dashboard', [Staff\DashboardController::class, 'index']);
+            Route::get('dashboard/breakdown', [Staff\DashboardController::class, 'breakdown']);
+
+            // Attendance
+            Route::get('attendance/status', [Staff\AttendanceController::class, 'status']);
+            Route::post('attendance/punch-in', [Staff\AttendanceController::class, 'punchIn']);
+            Route::post('attendance/punch-out', [Staff\AttendanceController::class, 'punchOut']);
+            Route::post('attendance/heartbeat', [Staff\AttendanceController::class, 'heartbeat']);
+            Route::get('attendance/history', [Staff\AttendanceController::class, 'history']);
+
+            // Leaves (self-service + manager/HR approvals)
+            Route::get('leaves', [Staff\LeaveController::class, 'index']);
+            Route::post('leaves', [Staff\LeaveController::class, 'store']);
+            Route::get('leaves/approvals', [Staff\LeaveController::class, 'approvals'])->middleware('permission:leaves.view');
+            Route::post('leaves/{leave}/approve', [Staff\LeaveController::class, 'approve'])->whereNumber('leave')->middleware('permission:leaves.approve');
+            Route::post('leaves/{leave}/reject', [Staff\LeaveController::class, 'reject'])->whereNumber('leave')->middleware('permission:leaves.approve');
+
+            // My Expenses
+            Route::get('expenses', [Staff\ExpenseController::class, 'index']);
+            Route::post('expenses', [Staff\ExpenseController::class, 'store']);
+            Route::delete('expenses/{expense}', [Staff\ExpenseController::class, 'destroy'])->whereNumber('expense');
+
+            // Projects & Progress Updates
+            Route::get('projects', [Staff\ProjectController::class, 'index']);
+            Route::get('projects/{project}', [Staff\ProjectController::class, 'show'])->whereNumber('project');
+            Route::get('projects/{project}/updates', [Staff\ProjectController::class, 'updates'])->whereNumber('project');
+            Route::post('projects/{project}/updates', [Staff\ProjectController::class, 'storeUpdate'])->whereNumber('project');
+            Route::delete('projects/{project}/updates/{update}', [Staff\ProjectController::class, 'destroyUpdate'])->whereNumber('project')->whereNumber('update');
+
+            // Tasks
+            Route::get('tasks', [Staff\TaskController::class, 'index']);
+            Route::get('tasks/stats', [Staff\TaskController::class, 'stats']);
+            Route::get('tasks/{task}', [Staff\TaskController::class, 'show'])->whereNumber('task');
+            Route::patch('tasks/{task}/status', [Staff\TaskController::class, 'updateStatus'])->whereNumber('task');
+            Route::post('tasks/{task}/comments', [Staff\TaskController::class, 'addComment'])->whereNumber('task');
+
+            // Sales, Leads, Follow-Ups & Team
+            Route::get('leads', [Staff\SalesController::class, 'leads'])->middleware('permission:leads.view');
+            Route::post('leads', [Staff\SalesController::class, 'storeLead'])->middleware('permission:leads.create');
+            Route::get('leads/{lead}', [Staff\SalesController::class, 'showLead'])->whereNumber('lead')->middleware('permission:leads.view');
+            Route::patch('leads/{lead}/status', [Staff\SalesController::class, 'updateLeadStatus'])->whereNumber('lead')->middleware('permission:leads.edit');
+            Route::post('leads/{lead}/notes', [Staff\SalesController::class, 'addNote'])->whereNumber('lead')->middleware('permission:leads.view');
+            Route::post('leads/{lead}/followups', [Staff\SalesController::class, 'addFollowup'])->whereNumber('lead')->middleware('permission:leads.view');
+            Route::post('leads/{lead}/followups/{followup}/complete', [Staff\SalesController::class, 'completeFollowup'])->whereNumber('lead')->whereNumber('followup')->middleware('permission:leads.view');
+            Route::get('followups/calendar', [Staff\SalesController::class, 'followupsCalendar'])->middleware('permission:followups.view');
+            Route::get('sales-tracking', [Staff\SalesController::class, 'salesTracking'])->middleware('permission:sales_tracking.view');
+            Route::get('team', [Staff\SalesController::class, 'team'])->middleware('permission:team.view');
+            Route::get('team/{user}', [Staff\SalesController::class, 'teamMember'])->whereNumber('user')->middleware('permission:team.view');
+
+            // WhatsApp Inbox
+            Route::get('whatsapp/conversations', [Staff\WhatsappController::class, 'conversations'])->middleware('permission:whatsapp.view');
+            Route::get('whatsapp/conversations/{conversation}', [Staff\WhatsappController::class, 'show'])->whereNumber('conversation')->middleware('permission:whatsapp.view');
+            Route::post('whatsapp/conversations/{conversation}/messages', [Staff\WhatsappController::class, 'sendMessage'])->whereNumber('conversation')->middleware('permission:whatsapp.send');
+            Route::post('whatsapp/conversations/{conversation}/messages/media', [Staff\WhatsappController::class, 'sendMedia'])->whereNumber('conversation')->middleware('permission:whatsapp.send');
         });
 
         // ---- Client --------------------------------------------------------
