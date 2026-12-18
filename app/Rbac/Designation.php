@@ -32,7 +32,7 @@ final class Designation
 
             // Check if department model in database has customized designations
             try {
-                $deptModel = Department::query()->where('name', $normalized)->first();
+                $deptModel = Department::query()->whereRaw('LOWER(name) = ?', [$normalized])->first();
                 if ($deptModel && ! empty($deptModel->designations)) {
                     return $deptModel->parsedDesignations();
                 }
@@ -93,7 +93,7 @@ final class Designation
         }
 
         try {
-            $deptModel = Department::query()->where('name', strtolower(trim($department)))->first();
+            $deptModel = Department::query()->whereRaw('LOWER(name) = ?', [strtolower(trim($department))])->first();
             if (! $deptModel) {
                 return [];
             }

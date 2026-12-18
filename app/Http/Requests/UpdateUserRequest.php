@@ -195,7 +195,7 @@ class UpdateUserRequest extends FormRequest
         }
 
         return Department::query()
-            ->where('name', $department)
+            ->whereRaw('LOWER(name) = ?', [strtolower($department)])
             ->first()
             ?->managerUserId();
     }

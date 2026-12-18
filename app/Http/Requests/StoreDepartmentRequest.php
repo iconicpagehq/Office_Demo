@@ -50,7 +50,7 @@ class StoreDepartmentRequest extends FormRequest
     {
         if ($this->filled('name')) {
             $this->merge([
-                'name' => Str::of($this->input('name'))->trim()->squish()->lower()->value(),
+                'name' => Str::of($this->input('name'))->trim()->squish()->value(),
             ]);
         }
     }
@@ -58,6 +58,16 @@ class StoreDepartmentRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator) {
+            $name = $this->input('name');
+            if (is_string($name) && $name !== '') {
+                $exists = \App\Models\Department::query()
+                    ->whereRaw('LOWER(name) = ?', [strtolower($name)])
+                    ->exists();
+                if ($exists) {
+                    $validator->errors()->add('name', 'That department already exists.');
+                }
+            }
+
             $managerId = $this->input('manager_id');
 
             if ($managerId === null) {

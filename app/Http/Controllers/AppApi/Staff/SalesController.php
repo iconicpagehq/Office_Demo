@@ -22,9 +22,10 @@ class SalesController extends BaseApiController
 
     public function leads(Request $request)
     {
-        $query = DataScope::applyToLeads(
+        $query = DataScope::apply(
             Lead::query()->with(['assignedUser', 'creator']),
-            $request->user()
+            $request->user(),
+            'leads'
         );
 
         if ($request->filled('status')) {
@@ -52,7 +53,7 @@ class SalesController extends BaseApiController
 
     public function showLead(Request $request, Lead $lead)
     {
-        $lead = DataScope::applyToLeads(Lead::query(), $request->user())
+        $lead = DataScope::apply(Lead::query(), $request->user(), 'leads')
             ->with([
                 'assignedUser',
                 'creator',
@@ -90,7 +91,7 @@ class SalesController extends BaseApiController
 
     public function updateLeadStatus(Request $request, Lead $lead, LeadService $leadService)
     {
-        $lead = DataScope::applyToLeads(Lead::query(), $request->user())->findOrFail($lead->id);
+        $lead = DataScope::apply(Lead::query(), $request->user(), 'leads')->findOrFail($lead->id);
 
         $validated = $request->validate([
             'status' => 'required|string|max:50',
@@ -107,7 +108,7 @@ class SalesController extends BaseApiController
 
     public function addNote(Request $request, Lead $lead)
     {
-        $lead = DataScope::applyToLeads(Lead::query(), $request->user())->findOrFail($lead->id);
+        $lead = DataScope::apply(Lead::query(), $request->user(), 'leads')->findOrFail($lead->id);
 
         $validated = $request->validate([
             'description' => 'required|string|max:5000',
@@ -132,7 +133,7 @@ class SalesController extends BaseApiController
 
     public function addFollowup(Request $request, Lead $lead)
     {
-        $lead = DataScope::applyToLeads(Lead::query(), $request->user())->findOrFail($lead->id);
+        $lead = DataScope::apply(Lead::query(), $request->user(), 'leads')->findOrFail($lead->id);
 
         $validated = $request->validate([
             'scheduled_at' => 'required|date',
@@ -159,7 +160,7 @@ class SalesController extends BaseApiController
 
     public function completeFollowup(Request $request, Lead $lead, LeadFollowup $followup)
     {
-        $lead = DataScope::applyToLeads(Lead::query(), $request->user())->findOrFail($lead->id);
+        $lead = DataScope::apply(Lead::query(), $request->user(), 'leads')->findOrFail($lead->id);
         abort_unless((int) $followup->lead_id === (int) $lead->id, 404);
 
         $followup->update(['completed_at' => now()]);
