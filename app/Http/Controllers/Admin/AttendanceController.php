@@ -323,8 +323,8 @@ class AttendanceController extends Controller
             'date' => ['required', 'date'],
             'records' => ['required', 'array'],
             'records.*.status' => ['nullable', 'string', 'in:present,late,half_day,absent,on_leave'],
-            'records.*.check_in' => ['nullable', 'date_format:H:i'],
-            'records.*.check_out' => ['nullable', 'date_format:H:i'],
+            'records.*.check_in' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'records.*.check_out' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
             'records.*.notes' => ['nullable', 'string', 'max:255'],
         ]);
 
@@ -399,8 +399,8 @@ class AttendanceController extends Controller
 
         $validated = $request->validate([
             'status' => ['required', 'string', 'in:present,late,half_day,absent,on_leave'],
-            'check_in' => ['nullable', 'date_format:H:i'],
-            'check_out' => ['nullable', 'date_format:H:i'],
+            'check_in' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
+            'check_out' => ['nullable', 'regex:/^\d{2}:\d{2}(:\d{2})?$/'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
