@@ -40,7 +40,7 @@ class StoreUserRequest extends FormRequest
             'name' => ['required', 'string', 'max:255', 'regex:/^[\p{L}\s.\'-]+$/u'],
             'email' => [
                 'required',
-                app()->runningUnitTests() ? 'email:rfc' : 'email:rfc,dns',
+                'email:rfc',
                 'max:255',
                 Rule::unique('users', 'email')->ignore($this->route('user')?->id),
             ],

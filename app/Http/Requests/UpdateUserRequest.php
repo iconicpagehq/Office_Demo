@@ -39,7 +39,7 @@ class UpdateUserRequest extends FormRequest
             'name' => ['required', 'string', 'max:255', 'regex:/^[\p{L}\s.\'-]+$/u'],
             'email' => [
                 'required',
-                app()->runningUnitTests() ? 'email:rfc' : 'email:rfc,dns',
+                'email:rfc',
                 'max:255',
                 Rule::unique('users', 'email')->ignore($user?->id),
             ],
@@ -194,10 +194,17 @@ class UpdateUserRequest extends FormRequest
             return null;
         }
 
-        return Department::query()
+        $managerId = Department::query()
             ->whereRaw('LOWER(name) = ?', [strtolower($department)])
             ->first()
             ?->managerUserId();
+
+        // A user who heads this department does not report to themselves.
+        if ($managerId !== null && (int) $managerId === (int) $this->route('user')?->id) {
+            return null;
+        }
+
+        return $managerId;
     }
 
     public function messages(): array
