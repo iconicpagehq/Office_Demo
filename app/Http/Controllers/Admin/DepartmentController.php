@@ -254,6 +254,18 @@ class DepartmentController extends Controller
 
         $department->fill($updateData)->save();
 
+        // Sync users.manager_id for members of this department when Department Head changes
+        $newManagerId = $department->manager_id;
+        User::where('department', $department->name)
+            ->when($newManagerId, fn ($q) => $q->where('id', '!=', $newManagerId))
+            ->update(['manager_id' => $newManagerId]);
+
+        if ($newManagerId) {
+            User::where('id', $newManagerId)
+                ->where('department', $department->name)
+                ->update(['manager_id' => null]);
+        }
+
         // Ensure the matching role exists in the roles table
         $this->ensureDepartmentRoleExists($department);
 

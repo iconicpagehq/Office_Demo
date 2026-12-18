@@ -217,13 +217,7 @@ class Department extends Model
     {
         return User::query()
             ->active()
-            ->where(function ($query) {
-                $query->whereHas('roles', fn ($roles) => $roles->where('name', Rbac::ADMIN_ROLE))
-                    ->orWhereHas('roles', fn ($roles) => $roles->where('name', 'manager')->orWhere('name', 'like', '%_manager'))
-                    ->orWhere('role', Rbac::ADMIN_ROLE)
-                    ->orWhere('role', 'manager')
-                    ->orWhere('role', 'like', '%_manager');
-            })
+            ->whereDoesntHave('roles', fn ($roles) => $roles->where('name', Rbac::CLIENT_REPORTING_ROLE))
             ->when($exceptUserId, fn ($query) => $query->whereKeyNot($exceptUserId))
             ->orderBy('name')
             ->get();

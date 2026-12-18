@@ -37,7 +37,7 @@ class StoreDepartmentRequest extends FormRequest
              | eligible users, so this catches a forged or empty submission
              | rather than ordinary use.
              */
-            'manager_id' => ['required', 'integer', Rule::exists('users', 'id')],
+            'manager_id' => ['nullable', 'integer', Rule::exists('users', 'id')],
             'designations' => ['nullable', 'string', 'max:1000'],
             'designation_items' => ['nullable', 'array', 'max:50'],
             'designation_items.*.title' => ['required', 'string', 'max:100'],
@@ -71,15 +71,13 @@ class StoreDepartmentRequest extends FormRequest
                 return;
             }
 
-            // Same rule as the Users page Manager dropdown: only active admins
-            // and managers may head a department.
             $isEligible = $manager->is_active
-                && ($manager->hasRole(Rbac::ADMIN_ROLE) || $manager->isManager());
+                && ! $manager->isClientReportingUser();
 
             if (! $isEligible) {
                 $validator->errors()->add(
                     'manager_id',
-                    'Choose an active user who holds the admin or manager role.'
+                    'Choose an active staff member to head this department.'
                 );
             }
         });

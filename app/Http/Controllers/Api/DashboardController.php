@@ -347,18 +347,28 @@ class DashboardController extends BaseApiController
 
         $hrStats = null;
         if ($canHrStats) {
+            $teamIds = $this->teamScopeUserIds($user);
             $hrStats = [
-                'total_employees' => \App\Models\User::active()
-                    ->whereDoesntHave('roles', fn ($q) => $q->where('name', Rbac::ADMIN_ROLE))->count(),
+                'total_employees' => $teamIds !== null
+                    ? count($teamIds)
+                    : User::active()->whereDoesntHave('roles', fn ($q) => $q->where('name', Rbac::ADMIN_ROLE))->count(),
                 'present_today' => \App\Models\Attendance::whereDate('date', $todayDate)
+                    ->when($teamIds !== null, fn ($q) => $q->whereIn('user_id', $teamIds))
                     ->whereIn('status', ['present', 'late', 'half_day'])->count(),
-                'late_today' => \App\Models\Attendance::whereDate('date', $todayDate)->where('status', 'late')->count(),
+                'late_today' => \App\Models\Attendance::whereDate('date', $todayDate)
+                    ->when($teamIds !== null, fn ($q) => $q->whereIn('user_id', $teamIds))
+                    ->where('status', 'late')->count(),
                 'on_leave_today' => max(
                     \App\Models\LeaveRequest::where('status', 'approved')
+                        ->when($teamIds !== null, fn ($q) => $q->whereIn('user_id', $teamIds))
                         ->whereDate('start_date', '<=', $todayDate)->whereDate('end_date', '>=', $todayDate)->count(),
-                    \App\Models\Attendance::whereDate('date', $todayDate)->where('status', 'on_leave')->count()
+                    \App\Models\Attendance::whereDate('date', $todayDate)
+                        ->when($teamIds !== null, fn ($q) => $q->whereIn('user_id', $teamIds))
+                        ->where('status', 'on_leave')->count()
                 ),
-                'pending_leaves' => \App\Models\LeaveRequest::where('status', 'pending')->count(),
+                'pending_leaves' => \App\Models\LeaveRequest::where('status', 'pending')
+                    ->when($teamIds !== null, fn ($q) => $q->whereIn('user_id', $teamIds))
+                    ->count(),
             ];
         }
 
@@ -909,10 +919,12 @@ class DashboardController extends BaseApiController
 
         if ($metric === 'present_today') {
             abort_unless($user->isAdmin() || ($user->can('attendance.view') && $user->can('leaves.view')), 403);
+            $teamIds = $this->teamScopeUserIds($user);
 
             $rows = \App\Models\Attendance::query()
                 ->with('user:id,name,department')
                 ->whereDate('date', now()->toDateString())
+                ->when($teamIds !== null, fn ($q) => $q->whereIn('user_id', $teamIds))
                 ->whereIn('status', ['present', 'late', 'half_day'])
                 ->orderBy('check_in')
                 ->limit(50)
@@ -934,10 +946,12 @@ class DashboardController extends BaseApiController
 
         if ($metric === 'pending_leaves') {
             abort_unless($user->isAdmin() || $user->can('leaves.view'), 403);
+            $teamIds = $this->teamScopeUserIds($user);
 
             $rows = \App\Models\LeaveRequest::query()
                 ->with(['user:id,name,department', 'leaveType:id,name'])
                 ->where('status', 'pending')
+                ->when($teamIds !== null, fn ($q) => $q->whereIn('user_id', $teamIds))
                 ->latest('created_at')
                 ->limit(50)
                 ->get()
@@ -1081,5 +1095,30 @@ class DashboardController extends BaseApiController
         }
 
         return $this->sendResponse(['title' => 'Details', 'rows' => [], 'full_link' => null]);
+    }
+
+    /**
+     * Scope HR/team dashboard counters to the signed-in manager/department head's
+     * supervised team (returns null for Admin/HR to view company-wide figures).
+     *
+     * @return list<int>|null
+     */
+    private function teamScopeUserIds(User $user): ?array
+    {
+        if ($user->isAdmin() || $user->isHr()) {
+            return null;
+        }
+
+        return User::active()
+            ->whereDoesntHave('roles', fn ($q) => $q->where('name', Rbac::ADMIN_ROLE))
+            ->where(function ($q) use ($user) {
+                $q->where('manager_id', $user->id);
+                if ($user->department) {
+                    $q->orWhere('department', $user->department);
+                }
+            })
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
     }
 }

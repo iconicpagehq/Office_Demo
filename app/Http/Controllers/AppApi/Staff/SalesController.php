@@ -23,7 +23,7 @@ class SalesController extends BaseApiController
     public function leads(Request $request)
     {
         $query = DataScope::applyToLeads(
-            Lead::query()->with(['assignee', 'creator', 'service']),
+            Lead::query()->with(['assignedUser', 'creator']),
             $request->user()
         );
 
@@ -54,9 +54,8 @@ class SalesController extends BaseApiController
     {
         $lead = DataScope::applyToLeads(Lead::query(), $request->user())
             ->with([
-                'assignee',
+                'assignedUser',
                 'creator',
-                'service',
                 'activities' => fn ($q) => $q->with('user')->latest('id'),
                 'followups' => fn ($q) => $q->with('user')->orderBy('scheduled_at'),
             ])
@@ -83,7 +82,7 @@ class SalesController extends BaseApiController
         $lead = $leadService->createLead($validated, $request->user()->id);
 
         return $this->sendResponse(
-            $this->leadPayload($lead->load(['assignee', 'creator', 'service'])),
+            $this->leadPayload($lead->load(['assignedUser', 'creator'])),
             'Lead created.',
             201
         );
@@ -101,7 +100,7 @@ class SalesController extends BaseApiController
         $lead = $leadService->updateStatus($lead, $validated['status'], $request->user()->id, $validated['lost_reason'] ?? null);
 
         return $this->sendResponse(
-            $this->leadPayload($lead->load(['assignee', 'creator', 'service'])),
+            $this->leadPayload($lead->load(['assignedUser', 'creator'])),
             'Lead status updated.'
         );
     }

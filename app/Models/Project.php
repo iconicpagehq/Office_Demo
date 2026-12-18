@@ -381,19 +381,10 @@ class Project extends Model
             });
         }
 
-        return $query->where(function ($q) use ($user, $isManager) {
-            if ($isManager && $user->department) {
-                $userDept = strtolower(trim((string) $user->department));
-                $q->whereRaw('LOWER(TRIM(department)) = ?', [$userDept])
-                  ->orWhere('created_by', $user->id);
-            } else {
-                $q->where('created_by', $user->id);
-            }
-
-            $q->orWhereHas('members', fn ($mq) => $mq->where('users.id', $user->id))
+        return $query->where(function ($q) use ($user) {
+            $q->whereHas('members', fn ($mq) => $mq->where('users.id', $user->id))
               ->orWhereHas('tasks', function ($tq) use ($user) {
                   $tq->where('assigned_to', $user->id)
-                     ->orWhere('assigned_by', $user->id)
                      ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
               });
         });
@@ -448,23 +439,12 @@ class Project extends Model
             })->exists();
         }
 
-        if ($this->created_by && (int) $this->created_by === (int) $user->id) {
-            return true;
-        }
-
-        if ($user->isManager() && $this->department && $user->department) {
-            if (strtolower(trim((string) $this->department)) === strtolower(trim((string) $user->department))) {
-                return true;
-            }
-        }
-
         if ($this->members()->where('users.id', $user->id)->exists()) {
             return true;
         }
 
         return $this->tasks()->where(function ($q) use ($user) {
             $q->where('assigned_to', $user->id)
-              ->orWhere('assigned_by', $user->id)
               ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
         })->exists();
     }

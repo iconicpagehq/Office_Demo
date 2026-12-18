@@ -17,7 +17,7 @@ class TaskController extends BaseApiController
     public function index(Request $request)
     {
         $query = Task::query()
-            ->forUser($request->user())
+            ->forUser($request->user()->id)
             ->with(['assignee', 'creator', 'project']);
 
         if ($request->filled('status')) {
@@ -63,7 +63,7 @@ class TaskController extends BaseApiController
 
     public function stats(Request $request)
     {
-        $base = Task::query()->forUser($request->user());
+        $base = Task::query()->forUser($request->user()->id);
 
         return $this->sendResponse([
             'total' => (clone $base)->count(),
@@ -81,7 +81,7 @@ class TaskController extends BaseApiController
     public function show(Request $request, Task $task)
     {
         $task = Task::query()
-            ->forUser($request->user())
+            ->forUser($request->user()->id)
             ->with(['assignee', 'creator', 'project', 'comments.user'])
             ->findOrFail($task->id);
 
@@ -90,7 +90,7 @@ class TaskController extends BaseApiController
 
     public function updateStatus(Request $request, Task $task, TaskService $taskService)
     {
-        $task = Task::query()->forUser($request->user())->findOrFail($task->id);
+        $task = Task::query()->forUser($request->user()->id)->findOrFail($task->id);
 
         $validated = $request->validate([
             'status' => ['required', Rule::in(array_keys(Task::STATUSES))],
@@ -111,7 +111,7 @@ class TaskController extends BaseApiController
 
     public function addComment(Request $request, Task $task, TaskService $taskService)
     {
-        $task = Task::query()->forUser($request->user())->findOrFail($task->id);
+        $task = Task::query()->forUser($request->user()->id)->findOrFail($task->id);
 
         $validated = $request->validate([
             'comment' => 'required|string|max:5000',

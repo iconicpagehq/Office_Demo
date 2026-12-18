@@ -185,6 +185,13 @@ class AppServiceProvider extends ServiceProvider
                     return false;
                 }
 
+                // Any employee assigned as Department Head can view their team,
+                // view/approve team leaves & leave balances, and view team attendance.
+                if (in_array($ability, ['team.view', 'leaves.view', 'leaves.approve', 'attendance.view'], true)
+                    && $user->isDepartmentHead()) {
+                    return true;
+                }
+
                 // Department managers inherit operational permissions granted to their
                 // department's base role (e.g. Sales Manager gets sales permissions),
                 // but personal/dashboard permissions are always governed directly by

@@ -212,6 +212,24 @@ class User extends Authenticatable
         return true;
     }
 
+    private ?bool $deptHeadCache = null;
+
+    /**
+     * Check if the user is assigned as the head (manager_id) of any department.
+     */
+    public function isDepartmentHead(): bool
+    {
+        if ($this->deptHeadCache !== null) {
+            return $this->deptHeadCache;
+        }
+
+        try {
+            return $this->deptHeadCache = \App\Models\Department::where('manager_id', $this->id)->exists();
+        } catch (\Throwable) {
+            return $this->deptHeadCache = false;
+        }
+    }
+
     /**
      * Check if the user is a department manager.
      */
@@ -231,11 +249,7 @@ class User extends Authenticatable
         } catch (\Throwable) {
         }
 
-        try {
-            return \App\Models\Department::where('manager_id', $this->id)->exists();
-        } catch (\Throwable) {
-            return false;
-        }
+        return $this->isDepartmentHead();
     }
 
     /**

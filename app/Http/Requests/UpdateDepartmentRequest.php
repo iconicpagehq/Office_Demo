@@ -23,12 +23,7 @@ class UpdateDepartmentRequest extends FormRequest
         return [
             'description' => ['nullable', 'string', 'max:255'],
 
-            /*
-             | Required even on edit: a department must never be left without a
-             | manager. The form pre-selects the current one, so this is a
-             | no-op for a department that already has one.
-             */
-            'manager_id' => ['required', 'integer', Rule::exists('users', 'id')],
+            'manager_id' => ['nullable', 'integer', Rule::exists('users', 'id')],
             'designations' => ['nullable', 'string', 'max:1000'],
             'designation_items' => ['nullable', 'array', 'max:50'],
             'designation_items.*.title' => ['required', 'string', 'max:100'],
@@ -53,12 +48,12 @@ class UpdateDepartmentRequest extends FormRequest
             }
 
             $isEligible = $manager->is_active
-                && ($manager->hasRole(Rbac::ADMIN_ROLE) || $manager->isManager());
+                && ! $manager->isClientReportingUser();
 
             if (! $isEligible) {
                 $validator->errors()->add(
                     'manager_id',
-                    'Choose an active user who holds the admin or manager role.'
+                    'Choose an active staff member to head this department.'
                 );
             }
         });
