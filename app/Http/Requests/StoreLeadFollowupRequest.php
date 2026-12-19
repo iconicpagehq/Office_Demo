@@ -28,6 +28,8 @@ class StoreLeadFollowupRequest extends FormRequest
             'agenda' => 'nullable|string|max:2000',
             'meeting_link' => 'nullable|string|max:500',
             'meeting_platform' => 'nullable|string|in:jitsi,google_meet,zoom,custom',
+            'meeting_duration' => 'nullable|integer|min:15|max:480',
+            'zoom_host_email' => 'nullable|email|max:255',
             'send_email_to_lead' => 'nullable|boolean',
         ];
     }

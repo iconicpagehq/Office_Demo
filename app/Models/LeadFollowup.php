@@ -25,6 +25,10 @@ class LeadFollowup extends Model
         'followup_date',
         'followup_type',
         'meeting_link',
+        'zoom_meeting_id',
+        'zoom_start_url',
+        'zoom_password',
+        'meeting_duration',
         'agenda',
         'meeting_platform',
         'description',
@@ -40,6 +44,7 @@ class LeadFollowup extends Model
         'completed_at' => 'datetime',
         'reminders_sent' => 'array',
         'wa_reminded_at' => 'datetime',
+        'meeting_duration' => 'integer',
     ];
 
     /**

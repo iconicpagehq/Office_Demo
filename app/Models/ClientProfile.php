@@ -25,11 +25,13 @@ class ClientProfile extends Model
         'billing_phone',
         'preferred_contact',
         'notes',
+        'current_step',
         'questionnaire',
         'completed_at',
     ];
 
     protected $casts = [
+        'current_step' => 'integer',
         'questionnaire' => 'array',
         'completed_at' => 'datetime',
     ];

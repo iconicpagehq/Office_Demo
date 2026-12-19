@@ -148,6 +148,21 @@ class TaskService
                     $targetUser->notify(new TaskAssignedNotification($task, $creator->name));
                 } catch (\Throwable) {
                 }
+
+                try {
+                    app(TeamChatService::class)->sendTaskAssignedMessage($task, $creator, $targetUser);
+                } catch (\Throwable) {
+                }
+
+                try {
+                    $this->sendZoomTaskMessage($task, $creator, $targetUser);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('Zoom task chat failed', [
+                        'task_id' => $task->id,
+                        'to' => $targetUser->email,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
             }
 
             return $task;
@@ -228,8 +243,52 @@ class TaskService
             } catch (\Throwable) {
             }
 
+            try {
+                app(TeamChatService::class)->sendTaskAssignedMessage($task, $delegator, $newAssignee, $notes);
+            } catch (\Throwable) {
+            }
+
+            try {
+                $this->sendZoomTaskMessage($task, $delegator, $newAssignee, $notes);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Zoom task chat failed', [
+                    'task_id' => $task->id,
+                    'to' => $newAssignee->email,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
             return $task->fresh(['assignee', 'creator', 'assignments', 'activityLogs']);
         });
+    }
+
+    private function sendZoomTaskMessage(Task $task, User $assigner, User $assignee, ?string $notes = null): void
+    {
+        if (! $assignee->email) {
+            return;
+        }
+
+        $task->loadMissing('project:id,title');
+        $lines = [
+            "New Task Assigned by {$assigner->name}: {$task->title}",
+            'Priority: ' . ucfirst((string) ($task->priority ?? 'medium')),
+        ];
+        if ($task->project?->title) {
+            $lines[] = "Project: {$task->project->title}";
+        }
+        if ($task->due_date) {
+            $lines[] = "Due: {$task->due_date->format('d M Y')}";
+        }
+        if ($notes !== null && trim($notes) !== '') {
+            $lines[] = 'Notes: ' . trim($notes);
+        }
+        $lines[] = 'Open: ' . rtrim((string) config('app.spa_url', config('app.url')), '/') . "/tasks/{$task->id}";
+
+        app(ZoomService::class)->sendChatMessage(
+            $assignee->email,
+            implode("\n", $lines),
+            $assigner->email ?: null
+        );
     }
 
     /**

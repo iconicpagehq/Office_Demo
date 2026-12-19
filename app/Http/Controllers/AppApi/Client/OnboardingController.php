@@ -50,6 +50,16 @@ class OnboardingController extends BaseApiController
         return $this->sendResponse($this->userPayload($user, true), 'Profile updated.');
     }
 
+    public function saveDraft(Request $request)
+    {
+        $profile = $this->onboarding->persistDraft($request, $request->user());
+
+        return $this->sendResponse([
+            'current_step' => (int) ($profile->current_step ?? 0),
+            'updated_at' => $profile->updated_at?->toIso8601String(),
+        ], 'Onboarding draft saved.');
+    }
+
     public function uploadLogo(Request $request)
     {
         $request->validate([

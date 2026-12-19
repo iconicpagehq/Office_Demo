@@ -241,6 +241,7 @@ Route::prefix('v1')->name('app.')->group(function () {
         ])->group(function () {
             // Available before onboarding is complete.
             Route::get('onboarding', [Client\OnboardingController::class, 'show']);
+            Route::patch('onboarding/draft', [Client\OnboardingController::class, 'saveDraft']);
             Route::post('onboarding', [Client\OnboardingController::class, 'store']);
             Route::post('onboarding/logo', [Client\OnboardingController::class, 'uploadLogo']);
             Route::put('profile', [Client\OnboardingController::class, 'update']);

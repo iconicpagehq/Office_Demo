@@ -129,6 +129,7 @@ class OnboardingController extends Controller
             'shoots' => config('client_onboarding.shoots'),
             'previous_marketing' => config('client_onboarding.previous_marketing'),
             'completed' => $profile?->completed_at !== null,
+            'current_step' => (int) ($profile?->current_step ?? 0),
             'answers' => $profile?->questionnaire ?? [],
             'profile' => $profile ? [
                 'phone' => $profile->phone,
@@ -295,9 +296,184 @@ class OnboardingController extends Controller
 
         if ($markComplete && $profile->completed_at === null) {
             $profile->completed_at = now();
+            $profile->current_step = 4;
         }
 
         $profile->save();
+    }
+
+    /**
+     * Save partial onboarding progress and the client's current step without requiring all fields.
+     */
+    public function persistDraft(Request $request, User $user): ClientProfile
+    {
+        $types = array_keys(config('client_onboarding.business_types'));
+        $objectives = array_keys(config('client_onboarding.objectives'));
+        $services = array_keys(config('client_onboarding.services'));
+
+        $validated = $request->validate([
+            'current_step' => ['nullable', 'integer', 'min:0', 'max:4'],
+            'name' => ['nullable', 'string', 'max:150'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'designation' => ['nullable', 'string', 'max:100'],
+            'business_type' => ['nullable', Rule::in($types)],
+            'business_type_other' => ['nullable', 'string', 'max:150'],
+            'company_name' => ['nullable', 'string', 'max:150'],
+            'website' => ['nullable', 'string', 'max:255'],
+            'gst_number' => ['nullable', 'string', 'max:30'],
+            'address' => ['nullable', 'string', 'max:500'],
+            'city' => ['nullable', 'string', 'max:100'],
+            'state' => ['nullable', 'string', 'max:100'],
+            'postal_code' => ['nullable', 'string', 'max:20'],
+            'country' => ['nullable', 'string', 'max:100'],
+            'billing_name' => ['nullable', 'string', 'max:150'],
+            'billing_email' => ['nullable', 'string', 'max:255'],
+            'billing_phone' => ['nullable', 'string', 'max:30'],
+            'preferred_contact' => ['nullable', Rule::in(array_keys(config('client_onboarding.channels')))],
+            'notes' => ['nullable', 'string', 'max:1000'],
+
+            'owner_name' => ['nullable', 'string', 'max:150'],
+            'contact_person' => ['nullable', 'string', 'max:150'],
+            'business_email' => ['nullable', 'string', 'max:255'],
+            'whatsapp_number' => ['nullable', 'string', 'max:30'],
+            'instagram' => ['nullable', 'string', 'max:255'],
+            'facebook' => ['nullable', 'string', 'max:255'],
+            'linkedin' => ['nullable', 'string', 'max:255'],
+            'youtube' => ['nullable', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:2000'],
+            'products_services' => ['nullable', 'string', 'max:2000'],
+            'years_operating' => ['nullable', 'string', 'max:100'],
+            'uniqueness' => ['nullable', 'string', 'max:1000'],
+            'ideal_customers' => ['nullable', 'string', 'max:2000'],
+            'business_goals' => ['nullable', 'string', 'max:2000'],
+            'objectives' => ['nullable', 'array'],
+            'objectives.*' => [Rule::in($objectives)],
+            'priorities' => ['nullable', 'array', 'max:3'],
+            'priorities.*' => [Rule::in($objectives)],
+            'services' => ['nullable', 'array'],
+            'services.*' => [Rule::in($services)],
+            'monthly_budget' => ['nullable', Rule::in(array_keys(config('client_onboarding.budgets')))],
+            'ads_budget' => ['nullable', Rule::in(array_keys(config('client_onboarding.budgets')))],
+            'shoots' => ['nullable', Rule::in(array_keys(config('client_onboarding.shoots')))],
+            'previous_marketing' => ['nullable', Rule::in(array_keys(config('client_onboarding.previous_marketing')))],
+            'previous_results' => ['nullable', 'string', 'max:2000'],
+            'expectations' => ['nullable', 'string', 'max:2000'],
+            'timeline' => ['nullable', 'string', 'max:150'],
+            'success_90' => ['nullable', 'string', 'max:2000'],
+            'asset_logo' => ['nullable', 'string', 'max:500'],
+            'asset_brand_guidelines' => ['nullable', 'string', 'max:500'],
+            'asset_company_profile' => ['nullable', 'string', 'max:500'],
+            'asset_catalogue' => ['nullable', 'string', 'max:500'],
+            'asset_product_images' => ['nullable', 'string', 'max:500'],
+            'asset_previous_creatives' => ['nullable', 'string', 'max:500'],
+            'asset_campaign_reports' => ['nullable', 'string', 'max:500'],
+            'asset_testimonials' => ['nullable', 'string', 'max:500'],
+            'competitors' => ['nullable', 'string', 'max:1000'],
+            'competitor_websites' => ['nullable', 'string', 'max:1000'],
+            'competitor_instagram' => ['nullable', 'string', 'max:1000'],
+            'inspiring_brands' => ['nullable', 'string', 'max:1000'],
+            'campaign_references' => ['nullable', 'string', 'max:1000'],
+            'likes_about_brands' => ['nullable', 'string', 'max:1000'],
+            'dislikes' => ['nullable', 'string', 'max:1000'],
+            'avoid_communication' => ['nullable', 'string', 'max:1000'],
+            'primary_contact' => ['nullable', 'string', 'max:150'],
+            'approver' => ['nullable', 'string', 'max:150'],
+            'update_frequency' => ['nullable', Rule::in(array_keys(config('client_onboarding.update_frequencies')))],
+            'approval_turnaround' => ['nullable', Rule::in(array_keys(config('client_onboarding.approval_turnarounds')))],
+            'meeting_availability' => ['nullable', 'string', 'max:500'],
+            'upcoming_launches' => ['nullable', 'string', 'max:1000'],
+            'important_dates' => ['nullable', 'string', 'max:1000'],
+            'advertising_restrictions' => ['nullable', 'string', 'max:1000'],
+            'other_challenges' => ['nullable', 'string', 'max:1000'],
+            'anything_else' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $businessType = $validated['business_type'] ?? null;
+        $business = [];
+
+        if ($businessType) {
+            $questions = config("client_onboarding.business_types.{$businessType}.questions", []);
+            $businessRules = [];
+
+            foreach ($questions as $key => $definition) {
+                $businessRules["business.{$businessType}_{$key}"] = $definition['type'] === 'select'
+                    ? ['nullable', Rule::in(array_keys($definition['options']))]
+                    : ['nullable', 'string', 'max:1000'];
+            }
+
+            $request->validate($businessRules);
+
+            foreach (array_keys($questions) as $key) {
+                $value = $request->input("business.{$businessType}_{$key}");
+                if (filled($value)) {
+                    $business[$key] = trim((string) $value);
+                }
+            }
+        }
+
+        $profile = ClientProfile::firstOrNew(['user_id' => $user->id]);
+        $existingQuestionnaire = is_array($profile->questionnaire) ? $profile->questionnaire : [];
+
+        $questionnaire = $existingQuestionnaire;
+        foreach (self::TEXT_ANSWERS as $key) {
+            if (array_key_exists($key, $validated)) {
+                $value = $validated[$key];
+                $questionnaire[$key] = is_string($value) && trim($value) === '' ? null : $value;
+            }
+        }
+
+        if ($businessType) {
+            $questionnaire['business'] = $business;
+        }
+
+        if (array_key_exists('objectives', $validated)) {
+            $questionnaire['objectives'] = array_values(array_unique($validated['objectives'] ?? []));
+        }
+        if (array_key_exists('priorities', $validated)) {
+            $selectedObjectives = $questionnaire['objectives'] ?? [];
+            $questionnaire['priorities'] = array_values(array_intersect(
+                array_unique($validated['priorities'] ?? []),
+                $selectedObjectives
+            ));
+        }
+        if (array_key_exists('services', $validated)) {
+            $questionnaire['services'] = array_values(array_unique($validated['services'] ?? []));
+        }
+
+        $name = trim((string) ($validated['name'] ?? ''));
+        if ($name !== '' && $name !== $user->name) {
+            $user->forceFill(['name' => $name])->save();
+        }
+
+        $profile->fill([
+            'phone' => $validated['phone'] ?? $profile->phone,
+            'designation' => $validated['designation'] ?? $profile->designation,
+            'business_type' => $businessType ?? $profile->business_type,
+            'company_name' => $validated['company_name'] ?? $profile->company_name,
+            'website' => $validated['website'] ?? $profile->website,
+            'gst_number' => $validated['gst_number'] ?? $profile->gst_number,
+            'address' => $validated['address'] ?? $profile->address,
+            'city' => $validated['city'] ?? $profile->city,
+            'state' => $validated['state'] ?? $profile->state,
+            'postal_code' => $validated['postal_code'] ?? $profile->postal_code,
+            'country' => $validated['country'] ?? $profile->country,
+            'billing_name' => $validated['billing_name'] ?? $profile->billing_name,
+            'billing_email' => $validated['billing_email'] ?? $profile->billing_email,
+            'billing_phone' => $validated['billing_phone'] ?? $profile->billing_phone,
+            'preferred_contact' => $validated['preferred_contact'] ?? $profile->preferred_contact,
+            'notes' => $validated['notes'] ?? $profile->notes,
+            'questionnaire' => $questionnaire,
+        ]);
+
+        if (array_key_exists('current_step', $validated) && $validated['current_step'] !== null) {
+            $profile->current_step = (int) $validated['current_step'];
+        } elseif ($profile->current_step === null) {
+            $profile->current_step = 0;
+        }
+
+        $profile->save();
+
+        return $profile;
     }
 
     /**

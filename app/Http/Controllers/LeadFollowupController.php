@@ -11,9 +11,12 @@ use App\Models\User;
 use App\Rbac\DataScope;
 use App\Services\LeadFollowupNotificationService;
 use App\Services\MeetingLinkService;
+use App\Services\ZoomService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 class LeadFollowupController extends Controller
 {
@@ -25,13 +28,52 @@ class LeadFollowupController extends Controller
         $this->authorize('create', LeadFollowup::class);
         $user = Auth::user();
 
+        $platform = $request->meeting_platform ?? 'jitsi';
+        $duration = (int) ($request->input('meeting_duration') ?: 30);
         $meetingLink = null;
+        $zoomData = [
+            'zoom_meeting_id' => null,
+            'zoom_start_url' => null,
+            'zoom_password' => null,
+        ];
+
         if ($request->followup_type === 'meeting') {
-            $meetingLink = MeetingLinkService::generate(
-                $request->meeting_link,
-                $request->meeting_platform ?? 'jitsi',
-                "Meeting with {$lead->name}"
-            );
+            $brandOrClient = trim((string) ($lead->company ?: $lead->name));
+            $meetingTitle = "{$brandOrClient} x Iconicpages | Business Meeting";
+
+            if ($platform === 'zoom' && empty($request->meeting_link)) {
+                try {
+                    $zoom = app(ZoomService::class)->createMeeting(
+                        $meetingTitle,
+                        Carbon::parse($request->followup_date),
+                        $duration,
+                        $request->agenda,
+                        $lead->email ?: null,
+                        $request->input('zoom_host_email') ?: ($user->email ?: null)
+                    );
+                    $meetingLink = $zoom['join_url'];
+                    $zoomData = [
+                        'zoom_meeting_id' => $zoom['id'],
+                        'zoom_start_url' => $zoom['start_url'],
+                        'zoom_password' => $zoom['password'],
+                    ];
+                } catch (RuntimeException $e) {
+                    if ($request->ajax() || $request->wantsJson()) {
+                        return response()->json([
+                            'message' => $e->getMessage(),
+                            'errors' => ['meeting_platform' => [$e->getMessage()]],
+                        ], 422);
+                    }
+
+                    return back()->withErrors(['meeting_platform' => $e->getMessage()])->withInput();
+                }
+            } else {
+                $meetingLink = MeetingLinkService::generate(
+                    $request->meeting_link,
+                    $platform,
+                    $meetingTitle
+                );
+            }
         }
 
         $followup = LeadFollowup::create([
@@ -40,8 +82,12 @@ class LeadFollowupController extends Controller
             'followup_date' => $request->followup_date,
             'followup_type' => $request->followup_type,
             'meeting_link' => $meetingLink,
+            'zoom_meeting_id' => $zoomData['zoom_meeting_id'],
+            'zoom_start_url' => $zoomData['zoom_start_url'],
+            'zoom_password' => $zoomData['zoom_password'],
+            'meeting_duration' => $request->followup_type === 'meeting' ? $duration : null,
             'agenda' => $request->agenda,
-            'meeting_platform' => $request->meeting_platform ?? 'jitsi',
+            'meeting_platform' => $platform,
             'description' => $request->description,
             'status' => 'pending',
         ]);
@@ -207,6 +253,25 @@ class LeadFollowupController extends Controller
         $user = Auth::user();
         $oldDate = $followup->followup_date?->format('M d, Y h:i A');
 
+        if ($followup->zoom_meeting_id) {
+            try {
+                app(ZoomService::class)->updateMeeting(
+                    $followup->zoom_meeting_id,
+                    Carbon::parse($request->followup_date),
+                    $followup->meeting_duration
+                );
+            } catch (RuntimeException $e) {
+                if ($request->ajax() || $request->wantsJson()) {
+                    return response()->json([
+                        'message' => $e->getMessage(),
+                        'errors' => ['followup_date' => [$e->getMessage()]],
+                    ], 422);
+                }
+
+                return back()->withErrors(['followup_date' => $e->getMessage()])->withInput();
+            }
+        }
+
         $followup->update([
             'followup_date' => $request->followup_date,
             'status' => 'pending',
@@ -257,6 +322,17 @@ class LeadFollowupController extends Controller
         $lead = $followup->lead;
         $user = Auth::user();
 
+        if ($followup->zoom_meeting_id) {
+            try {
+                app(ZoomService::class)->deleteMeeting($followup->zoom_meeting_id);
+            } catch (\Throwable $e) {
+                Log::warning('Zoom deleteMeeting failed on cancel', [
+                    'zoom_meeting_id' => $followup->zoom_meeting_id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
         $followup->update([
             'status' => 'cancelled',
         ]);
@@ -297,6 +373,17 @@ class LeadFollowupController extends Controller
 
         if ($followup->lead_id !== $lead->id) {
             abort(404);
+        }
+
+        if ($followup->zoom_meeting_id) {
+            try {
+                app(ZoomService::class)->deleteMeeting($followup->zoom_meeting_id);
+            } catch (\Throwable $e) {
+                Log::warning('Zoom deleteMeeting failed on destroy', [
+                    'zoom_meeting_id' => $followup->zoom_meeting_id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
         }
 
         $followup->delete();
@@ -429,6 +516,10 @@ class LeadFollowupController extends Controller
                         'status' => $followup->status,
                         'dateFormatted' => $followup->followup_date?->format('M d, Y h:i A') ?? '',
                         'meetingLink' => $followup->meeting_link,
+                        'meetingPlatform' => $followup->meeting_platform,
+                        'meetingDuration' => $followup->meeting_duration,
+                        'zoomStartUrl' => $followup->zoom_start_url,
+                        'zoomPassword' => $followup->zoom_password,
                         'agenda' => $followup->agenda,
                         'description' => $followup->description,
                         'employeeName' => $followup->user?->name ?? 'Staff',
@@ -486,6 +577,15 @@ class LeadFollowupController extends Controller
                         'followup_type' => $item->followup_type,
                         'status' => $item->status,
                         'meeting_link' => $item->meeting_link,
+                        'meeting_platform' => $item->meeting_platform,
+                        'meeting_duration' => $item->meeting_duration,
+                        'zoom_start_url' => $item->zoom_start_url,
+                        'zoom_password' => $item->zoom_password,
+                        'agenda' => $item->agenda,
+                        'description' => $item->description,
+                        'lead_email' => $item->lead?->email ?? '',
+                        'employee_name' => $item->user?->name ?? '—',
+                        'date_formatted' => $item->followup_date?->format('M d, Y h:i A') ?? '',
                     ])->values(),
                     'upcomingFollowups' => $upcomingFollowups->map(fn (LeadFollowup $item) => [
                         'id' => $item->id,

@@ -53,4 +53,11 @@ return [
         'timeout' => (int) env('GEMINI_TIMEOUT', 25),
     ],
 
+    'zoom' => [
+        'account_id' => env('ZOOM_ACCOUNT_ID'),
+        'client_id' => env('ZOOM_CLIENT_ID'),
+        'client_secret' => env('ZOOM_CLIENT_SECRET'),
+        'host_email' => env('ZOOM_HOST_EMAIL', 'me'),
+    ],
+
 ];
