@@ -819,11 +819,16 @@ class LeadSheetController extends BaseApiController
             $total += $cnt;
         }
 
-        $wonTotal = $byStatus['won'] + $byStatus['converted'];
-        $openTotal = max(0, $total - $wonTotal - $byStatus['lost']);
-        $hotWarm = $byStatus['interested'] + $byStatus['qualified'];
-        $neverCalled = $byStatus['new'];
-        $contactedCount = $total - $byStatus['new'];
+        $convertedCount = isset($byStatus['converted']) ? $byStatus['converted'] : (int) ($rawCounts['converted'] ?? 0);
+        if (! isset($byStatus['converted'])) {
+            $total += $convertedCount;
+        }
+
+        $wonTotal = ($byStatus['won'] ?? 0) + $convertedCount;
+        $openTotal = max(0, $total - $wonTotal - ($byStatus['lost'] ?? 0));
+        $hotWarm = ($byStatus['interested'] ?? 0) + ($byStatus['qualified'] ?? 0);
+        $neverCalled = $byStatus['new'] ?? 0;
+        $contactedCount = max(0, $total - $neverCalled);
 
         $now = Carbon::now();
         $todayStart = $now->copy()->startOfDay();

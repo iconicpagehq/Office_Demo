@@ -77,8 +77,43 @@ class InvoiceController extends Controller
         $departments = collect();
 
         if ($request->wantsJson()) {
+            $summaryBase = Invoice::query()->applyDataScope($user, 'invoices');
+            $activeQuery = (clone $summaryBase)->where('status', '!=', 'cancelled');
+            $totalCount = (int) (clone $activeQuery)->count();
+            $totalBilled = (float) (clone $activeQuery)->sum('total_amount');
+            $activeIds = (clone $activeQuery)->pluck('id');
+            $totalPaid = $activeIds->isNotEmpty()
+                ? (float) InvoicePayment::query()->whereIn('invoice_id', $activeIds)->sum('amount')
+                : 0.0;
+
+            $overdueInvoices = (clone $summaryBase)
+                ->overdue()
+                ->withSum('payments', 'amount')
+                ->get(['id', 'total_amount']);
+            $overdueCount = $overdueInvoices->count();
+            $overdueAmount = (float) $overdueInvoices->sum(
+                fn (Invoice $inv) => max(0, (float) $inv->total_amount - (float) ($inv->payments_sum_amount ?? 0))
+            );
+
+            $statusCounts = (clone $summaryBase)
+                ->selectRaw('status, COUNT(*) as c')
+                ->groupBy('status')
+                ->pluck('c', 'status');
+
             return response()->json(['success' => true, 'data' => [
                 'invoices' => $invoices->through(fn (Invoice $invoice) => $this->invoiceSummary($invoice)),
+                'summary' => [
+                    'total_count' => $totalCount,
+                    'total_billed' => $totalBilled,
+                    'total_paid' => $totalPaid,
+                    'outstanding' => max(0, $totalBilled - $totalPaid),
+                    'overdue_count' => $overdueCount,
+                    'overdue_amount' => $overdueAmount,
+                    'paid_count' => (int) ($statusCounts['paid'] ?? 0),
+                    'sent_count' => (int) ($statusCounts['sent'] ?? 0),
+                    'partial_count' => (int) ($statusCounts['partial'] ?? 0),
+                    'draft_count' => (int) ($statusCounts['draft'] ?? 0),
+                ],
                 'customers' => $customers->map(fn (Customer $customer) => [
                     'id' => $customer->id,
                     'name' => $customer->name,

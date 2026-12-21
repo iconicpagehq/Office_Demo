@@ -633,7 +633,7 @@ class Lead extends Model
      *
      * @return array<string, mixed>
      */
-    public static function contactValidationRules(bool $isUpdate = false): array
+    public static function contactValidationRules(bool $isUpdate = false, ?int $ignoreLeadId = null): array
     {
         $prefix = $isUpdate ? ['sometimes', 'required'] : ['required'];
 
@@ -645,12 +645,25 @@ class Lead extends Model
                 'max:255',
                 'email:rfc,filter',
                 'regex:/^[^\s@]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$/',
+                function (string $attribute, mixed $value, \Closure $fail) use ($ignoreLeadId): void {
+                    $normalized = strtolower(trim((string) $value));
+                    if ($normalized === '') {
+                        return;
+                    }
+                    $existing = static::query()
+                        ->whereRaw('LOWER(TRIM(email)) = ?', [$normalized])
+                        ->when($ignoreLeadId !== null, fn ($q) => $q->where('id', '!=', $ignoreLeadId))
+                        ->first(['id', 'name']);
+                    if ($existing) {
+                        $fail("A lead with this email already exists ({$existing->name}).");
+                    }
+                },
             ],
             'phone' => [
                 'nullable',
                 'string',
                 'max:30',
-                function (string $attribute, mixed $value, \Closure $fail): void {
+                function (string $attribute, mixed $value, \Closure $fail) use ($ignoreLeadId): void {
                     if ($value === null || trim((string) $value) === '') {
                         return;
                     }
@@ -668,6 +681,22 @@ class Lead extends Model
                     $digits = preg_replace('/\D+/', '', $str) ?? '';
                     if (strlen($digits) < 7 || strlen($digits) > 15) {
                         $fail('Please enter a valid phone number containing 7 to 15 digits.');
+
+                        return;
+                    }
+
+                    $phoneKey = strlen($digits) > 10 ? substr($digits, -10) : $digits;
+                    $existing = static::query()
+                        ->whereNotNull('phone')
+                        ->where('phone', '!=', '')
+                        ->whereRaw(
+                            "RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), 10) = ?",
+                            [$phoneKey]
+                        )
+                        ->when($ignoreLeadId !== null, fn ($q) => $q->where('id', '!=', $ignoreLeadId))
+                        ->first(['id', 'name']);
+                    if ($existing) {
+                        $fail("A lead with this phone number already exists ({$existing->name}).");
                     }
                 },
             ],

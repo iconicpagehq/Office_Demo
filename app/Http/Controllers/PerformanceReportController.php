@@ -52,11 +52,30 @@ class PerformanceReportController extends Controller
         $teamMembers = collect();
 
         if ($currentUser->isAdmin()) {
-            if ($selectedManagerId === 'all' || (! $selectedManagerId && $reportingManagers->count() > 1 && ! $selectedMemberId)) {
+            if ($selectedMemberId && $selectedMemberId !== 'all' && ($selectedManagerId === 'all' || ! $selectedManagerId)) {
+                $targetMember = User::where('is_active', true)->find((int) $selectedMemberId);
+                if ($targetMember) {
+                    $selectedManager = $reportingManagers->firstWhere('id', $targetMember->manager_id)
+                        ?? $reportingManagers->firstWhere('id', $targetMember->id);
+                    $selectedManagerId = $selectedManager?->id ?? 'all';
+                    $teamMembers = $selectedManager
+                        ? $this->performanceService->getTeamMembers($selectedManager)
+                        : User::where('is_active', true)->orderBy('name')->get()->filter(fn (User $u) => ! $u->isAdmin())->values();
+                    $report = $this->performanceService->getIndividualUserReport($targetMember, $year, $month, $selectedManager);
+                }
+            }
+
+            if (! $report && ($selectedManagerId === 'all' || (! $selectedManagerId && $reportingManagers->count() > 1))) {
                 $isAllView = true;
                 $allManagersSummary = $this->performanceService->getAllManagersSummary($year, $month);
                 $selectedManagerId = 'all';
-            } else {
+                $teamMembers = User::where('is_active', true)
+                    ->with('roles:id,name')
+                    ->orderBy('name')
+                    ->get()
+                    ->filter(fn (User $u) => ! $u->isAdmin())
+                    ->values();
+            } elseif (! $report) {
                 $targetId = $selectedManagerId ? (int) $selectedManagerId : $reportingManagers->first()?->id;
                 $selectedManager = $reportingManagers->firstWhere('id', $targetId) ?? $reportingManagers->first();
                 if ($selectedManager) {

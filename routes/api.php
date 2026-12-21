@@ -161,15 +161,6 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
     Route::post('tasks/{task}/review/decide', [\App\Http\Controllers\TaskController::class, 'decideReview'])->whereNumber('task');
     Route::delete('tasks/{task}', [\App\Http\Controllers\TaskController::class, 'destroy'])->whereNumber('task');
 
-    // ---- Team Chat (Task & Direct Messaging) -------------------------------
-    Route::prefix('team-chat')->controller(\App\Http\Controllers\Api\TeamChatController::class)->group(function () {
-        Route::get('conversations', 'conversations');
-        Route::get('unread-count', 'unreadCount');
-        Route::get('conversations/{user}', 'messages')->whereNumber('user');
-        Route::post('conversations/{user}/messages', 'send')->whereNumber('user');
-        Route::post('conversations/{user}/read', 'markRead')->whereNumber('user');
-    });
-
     // ---- Projects -----------------------------------------------------------
     Route::get('projects', [\App\Http\Controllers\ProjectController::class, 'index']);
     Route::post('projects', [\App\Http\Controllers\ProjectController::class, 'store']);

@@ -37,7 +37,10 @@ class UpdateLeadRequest extends FormRequest
      */
     public function rules(): array
     {
-        return array_merge(Lead::contactValidationRules(true), [
+        $routeLead = $this->route('lead');
+        $ignoreLeadId = $routeLead instanceof Lead ? $routeLead->id : (is_numeric($routeLead) ? (int) $routeLead : null);
+
+        return array_merge(Lead::contactValidationRules(true, $ignoreLeadId), [
             'company' => 'nullable|string|max:255',
             'source' => 'nullable|string|max:255',
             'lead_sheet_id' => 'nullable|exists:lead_sheets,id',

@@ -39,14 +39,10 @@ class LeadHierarchyService
                 ->orderBy('name')
                 ->get(['id', 'name', 'email', 'role', 'department', 'designation', 'manager_id']);
 
-            // Prefer active Sales Managers; fall back to any active non-admin Manager if none tagged sales
-            $salesManagers = $candidates->filter(
+            // Only distribute to active Sales department Managers (never fall back to other departments)
+            $managers = $candidates->filter(
                 fn (User $u) => ! $u->isAdmin() && $u->isManager() && $u->isSales()
             )->values();
-
-            $managers = $salesManagers->isNotEmpty()
-                ? $salesManagers
-                : $candidates->filter(fn (User $u) => ! $u->isAdmin() && $u->isManager())->values();
 
             return $managers->map(fn (User $u) => $this->formatUser($u, 'manager'));
         }
@@ -55,8 +51,11 @@ class LeadHierarchyService
             $employees = User::query()
                 ->where('is_active', true)
                 ->where('manager_id', $actor->id)
+                ->with('roles:id,name')
                 ->orderBy('name')
-                ->get(['id', 'name', 'email', 'role', 'department', 'designation', 'manager_id']);
+                ->get(['id', 'name', 'email', 'role', 'department', 'designation', 'manager_id'])
+                ->filter(fn (User $u) => $u->isSales())
+                ->values();
 
             return $employees->map(fn (User $u) => $this->formatUser($u, 'employee'));
         }
