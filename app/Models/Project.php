@@ -381,12 +381,15 @@ class Project extends Model
             });
         }
 
-        return $query->where(function ($q) use ($user) {
+        return $query->where(function ($q) use ($user, $isManager) {
             $q->whereHas('members', fn ($mq) => $mq->where('users.id', $user->id))
               ->orWhereHas('tasks', function ($tq) use ($user) {
                   $tq->where('assigned_to', $user->id)
                      ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
               });
+            if ($isManager && $user->department) {
+                $q->orWhereRaw('LOWER(department) = ?', [strtolower((string) $user->department)]);
+            }
         });
     }
 
@@ -437,6 +440,10 @@ class Project extends Model
                   ->orWhereIn('assigned_by', $ownerIds)
                   ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
             })->exists();
+        }
+
+        if ($user->isManager() && $this->department && $user->department && strtolower((string) $this->department) === strtolower((string) $user->department)) {
+            return true;
         }
 
         if ($this->members()->where('users.id', $user->id)->exists()) {

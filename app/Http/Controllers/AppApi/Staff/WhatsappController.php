@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\AppApi\Staff;
 
 use App\Http\Controllers\Api\BaseApiController;
+use App\Http\Controllers\Api\WaCampaignController;
 use App\Http\Controllers\Api\WaConversationController;
 use App\Http\Controllers\Api\WaConversationMessageController;
+use App\Http\Controllers\Api\WaTemplateController;
 use App\Models\WaConversation;
 use Illuminate\Http\Request;
 
@@ -28,5 +30,15 @@ class WhatsappController extends BaseApiController
     public function sendMedia(Request $request, WaConversation $conversation, WaConversationMessageController $controller)
     {
         return $controller->storeMedia($request, $conversation);
+    }
+
+    public function campaigns(Request $request, WaCampaignController $controller)
+    {
+        return $controller->index($request);
+    }
+
+    public function templates(Request $request, WaTemplateController $controller)
+    {
+        return $controller->index($request);
     }
 }

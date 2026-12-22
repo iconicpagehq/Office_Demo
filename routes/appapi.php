@@ -133,6 +133,9 @@ Route::prefix('v1')->name('app.')->group(function () {
             Route::patch('tasks/{task}/status', [Admin\TaskController::class, 'updateStatus']);
             Route::delete('tasks/{task}', [Admin\TaskController::class, 'destroy']);
             Route::post('tasks/{task}/comments', [Admin\TaskController::class, 'addComment']);
+            Route::post('tasks/{task}/subtasks', [Admin\TaskController::class, 'addSubtask']);
+            Route::patch('tasks/{task}/subtasks/{subtask}', [Admin\TaskController::class, 'updateSubtask']);
+            Route::delete('tasks/{task}/subtasks/{subtask}', [Admin\TaskController::class, 'deleteSubtask']);
 
             // Invoices
             Route::get('invoices', [Admin\InvoiceController::class, 'index']);
@@ -212,6 +215,33 @@ Route::prefix('v1')->name('app.')->group(function () {
             Route::get('tasks/{task}', [Staff\TaskController::class, 'show'])->whereNumber('task');
             Route::patch('tasks/{task}/status', [Staff\TaskController::class, 'updateStatus'])->whereNumber('task');
             Route::post('tasks/{task}/comments', [Staff\TaskController::class, 'addComment'])->whereNumber('task');
+            Route::post('tasks/{task}/subtasks', [Staff\TaskController::class, 'addSubtask'])->whereNumber('task');
+            Route::patch('tasks/{task}/subtasks/{subtask}', [Staff\TaskController::class, 'updateSubtask'])->whereNumber('task')->whereNumber('subtask');
+            Route::delete('tasks/{task}/subtasks/{subtask}', [Staff\TaskController::class, 'deleteSubtask'])->whereNumber('task')->whereNumber('subtask');
+
+            // Team Chat (1-to-1)
+            Route::get('team-chat', [Staff\TeamChatController::class, 'index']);
+            Route::get('team-chat/{userId}', [Staff\TeamChatController::class, 'messages'])->whereNumber('userId');
+            Route::post('team-chat/{userId}/messages', [Staff\TeamChatController::class, 'send'])->whereNumber('userId');
+
+            // Internal Tickets
+            Route::get('tickets', [Staff\TicketController::class, 'index']);
+            Route::post('tickets', [Staff\TicketController::class, 'store']);
+            Route::get('tickets/{ticket}', [Staff\TicketController::class, 'show'])->whereNumber('ticket');
+            Route::post('tickets/{ticket}/reply', [Staff\TicketController::class, 'reply'])->whereNumber('ticket');
+            Route::post('tickets/{ticket}/resolve', [Staff\TicketController::class, 'resolve'])->whereNumber('ticket');
+
+            // Staff Content Calendar
+            Route::get('content', [Admin\ContentController::class, 'index'])->middleware('permission:content.view');
+            Route::get('content/{post}', [Admin\ContentController::class, 'show'])->whereNumber('post')->middleware('permission:content.view');
+            Route::post('content/{post}/submit-review', [Admin\ContentController::class, 'submitReview'])->whereNumber('post')->middleware('permission:content.edit');
+            Route::post('content/{post}/media', [Admin\ContentController::class, 'uploadMedia'])->whereNumber('post')->middleware('permission:content.edit');
+
+            // Email Marketing & WhatsApp Campaigns/Templates (Read-Only KPIs)
+            Route::get('marketing/dashboard', [Staff\MarketingController::class, 'dashboard'])->middleware('permission:email_marketing.view');
+            Route::get('marketing/campaigns', [Staff\MarketingController::class, 'campaigns'])->middleware('permission:email_marketing.view');
+            Route::get('wa/campaigns', [Staff\WhatsappController::class, 'campaigns'])->middleware('permission:whatsapp.view');
+            Route::get('wa/templates', [Staff\WhatsappController::class, 'templates'])->middleware('permission:whatsapp.view');
 
             // Sales, Leads, Follow-Ups & Team
             Route::get('leads', [Staff\SalesController::class, 'leads'])->middleware('permission:leads.view');

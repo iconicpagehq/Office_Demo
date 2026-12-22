@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\BaseApiController;
 use App\Http\Controllers\AppApi\Concerns\ApiHelpers;
 use App\Http\Controllers\AppApi\Concerns\SerializesDomain;
 use App\Models\Task;
+use App\Models\TaskSubtask;
 use App\Services\TaskService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -92,6 +93,7 @@ class TaskController extends BaseApiController
             'comments.replies.user',
             'attachments.user',
             'collaboratorUsers',
+            'subtasks',
         ]);
 
         return $this->sendResponse($this->taskPayload($task, true), 'Task loaded.');
@@ -181,5 +183,63 @@ class TaskController extends BaseApiController
         $task->delete();
 
         return $this->sendResponse([], 'Task deleted.');
+    }
+
+    public function addSubtask(Request $request, Task $task)
+    {
+        $validated = $request->validate([
+            'title' => 'required|string|max:255',
+            'assigned_to' => 'nullable|exists:users,id',
+        ]);
+
+        $nextOrder = ((int) $task->subtasks()->max('sort_order')) + 1;
+        $subtask = $task->subtasks()->create([
+            'title' => $validated['title'],
+            'assigned_to' => $validated['assigned_to'] ?? null,
+            'is_completed' => false,
+            'sort_order' => $nextOrder,
+        ]);
+
+        return $this->sendResponse([
+            'id' => $subtask->id,
+            'title' => $subtask->title,
+            'is_completed' => (bool) $subtask->is_completed,
+            'assigned_to' => $subtask->assigned_to,
+            'sort_order' => (int) $subtask->sort_order,
+        ], 'Subtask added.', 201);
+    }
+
+    public function updateSubtask(Request $request, Task $task, TaskSubtask $subtask)
+    {
+        abort_unless((int) $subtask->task_id === (int) $task->id, 404);
+
+        $validated = $request->validate([
+            'title' => 'sometimes|required|string|max:255',
+            'is_completed' => 'sometimes|boolean',
+        ]);
+
+        $subtask->update([
+            'title' => $validated['title'] ?? $subtask->title,
+            'is_completed' => array_key_exists('is_completed', $validated)
+                ? (bool) $validated['is_completed']
+                : ! $subtask->is_completed,
+        ]);
+
+        return $this->sendResponse([
+            'id' => $subtask->id,
+            'title' => $subtask->title,
+            'is_completed' => (bool) $subtask->is_completed,
+            'assigned_to' => $subtask->assigned_to,
+            'sort_order' => (int) $subtask->sort_order,
+        ], 'Subtask updated.');
+    }
+
+    public function deleteSubtask(Request $request, Task $task, TaskSubtask $subtask)
+    {
+        abort_unless((int) $subtask->task_id === (int) $task->id, 404);
+
+        $subtask->delete();
+
+        return $this->sendResponse([], 'Subtask deleted.');
     }
 }

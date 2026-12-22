@@ -191,6 +191,15 @@ trait SerializesDomain
         ];
 
         if ($detailed) {
+            $payload['subtasks'] = $task->relationLoaded('subtasks')
+                ? $task->subtasks->map(fn ($subtask) => [
+                    'id' => $subtask->id,
+                    'title' => $subtask->title,
+                    'is_completed' => (bool) $subtask->is_completed,
+                    'assigned_to' => $subtask->assigned_to,
+                    'sort_order' => (int) $subtask->sort_order,
+                ])->values()
+                : [];
             $payload['comments'] = $task->relationLoaded('comments')
                 ? $task->comments->map(fn ($comment) => $this->taskCommentPayload($comment))->values()
                 : [];

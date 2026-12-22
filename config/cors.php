@@ -18,7 +18,7 @@ return [
 
     'allowed_origins' => array_values(array_filter(array_map(
         'trim',
-        explode(',', (string) env('CORS_ALLOWED_ORIGINS', 'https://office.iconicpages.com,https://demo.iconicpages.com,http://localhost:5173'))
+        explode(',', (string) env('CORS_ALLOWED_ORIGINS', 'https://office.iconicpages.com,https://demo.iconicpages.com,http://localhost:5173,http://localhost:8080'))
     ))),
 
     'allowed_origins_patterns' => [],
