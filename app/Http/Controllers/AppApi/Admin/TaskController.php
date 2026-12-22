@@ -193,12 +193,15 @@ class TaskController extends BaseApiController
         ]);
 
         $nextOrder = ((int) $task->subtasks()->max('sort_order')) + 1;
-        $subtask = $task->subtasks()->create([
+        $attrs = [
             'title' => $validated['title'],
-            'assigned_to' => $validated['assigned_to'] ?? null,
             'is_completed' => false,
             'sort_order' => $nextOrder,
-        ]);
+        ];
+        if (! empty($validated['assigned_to'])) {
+            $attrs['assigned_to'] = $validated['assigned_to'];
+        }
+        $subtask = $task->subtasks()->create($attrs);
 
         return $this->sendResponse([
             'id' => $subtask->id,
