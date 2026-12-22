@@ -960,7 +960,7 @@ class TaskController extends Controller
     /**
      * Delete a task.
      */
-    public function destroy(Task $task)
+    public function destroy(Request $request, Task $task)
     {
         $this->authorize('delete', $task);
 
