@@ -30,9 +30,13 @@ class TaskSubtaskController extends Controller
             );
         }
 
+        $assignedTo = ! empty($validated['assigned_to'])
+            ? (int) $validated['assigned_to']
+            : ($task->assigned_to ? (int) $task->assigned_to : null);
+
         $subtask = $task->subtasks()->create([
             'title' => $validated['title'],
-            'assigned_to' => ! empty($validated['assigned_to']) ? (int) $validated['assigned_to'] : null,
+            'assigned_to' => $assignedTo,
             'sort_order' => (int) $task->subtasks()->max('sort_order') + 1,
         ]);
 
@@ -53,7 +57,8 @@ class TaskSubtaskController extends Controller
         abort_unless((int) $subtask->task_id === (int) $task->id, 404);
 
         $user = $request->user();
-        $canManageTask = $user->can('update', $task);
+        $isDeptHeadOrAdmin = $user->isAdmin() || $user->isManager();
+        $canManageTask = $isDeptHeadOrAdmin || $user->can('update', $task);
         $isSubtaskAssignee = $subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id;
 
         if (! $canManageTask && ! $isSubtaskAssignee) {
@@ -66,11 +71,17 @@ class TaskSubtaskController extends Controller
             'assigned_to' => ['sometimes', 'nullable', 'exists:users,id'],
         ]);
 
+        if (array_key_exists('is_completed', $validated) && ! $isDeptHeadOrAdmin && ! $isSubtaskAssignee) {
+            abort(403, 'You can only mark sub-tasks assigned to you as complete.');
+        }
+
         if (! $canManageTask) {
             // Sub-task assignees who cannot edit the whole parent task may still toggle completion
             $validated = array_intersect_key($validated, ['is_completed' => true]);
         } elseif (array_key_exists('assigned_to', $validated)) {
-            $validated['assigned_to'] = ! empty($validated['assigned_to']) ? (int) $validated['assigned_to'] : null;
+            $validated['assigned_to'] = ! empty($validated['assigned_to'])
+                ? (int) $validated['assigned_to']
+                : ($task->assigned_to ? (int) $task->assigned_to : null);
             if ($validated['assigned_to'] !== null) {
                 app(TaskService::class)->assertCanAssignTo(
                     $user,
@@ -112,6 +123,8 @@ class TaskSubtaskController extends Controller
     private function subtaskPayload(TaskSubtask $subtask): array
     {
         $assignee = $subtask->relationLoaded('assignee') ? $subtask->assignee : $subtask->assignee()->first(['id', 'name', 'avatar']);
+        $user = request()->user();
+        $canToggle = $user && ($user->isAdmin() || $user->isManager() || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id));
 
         return [
             'id' => $subtask->id,
@@ -124,6 +137,7 @@ class TaskSubtaskController extends Controller
                 'avatar_url' => $assignee->avatar_url,
             ] : null,
             'is_completed' => (bool) $subtask->is_completed,
+            'can_toggle' => (bool) $canToggle,
             'sort_order' => (int) $subtask->sort_order,
         ];
     }

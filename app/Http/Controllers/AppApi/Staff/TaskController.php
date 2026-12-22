@@ -143,8 +143,9 @@ class TaskController extends BaseApiController
             'is_completed' => false,
             'sort_order' => $nextOrder,
         ];
-        if (! empty($validated['assigned_to'])) {
-            $attrs['assigned_to'] = $validated['assigned_to'];
+        $defaultAssignee = ! empty($validated['assigned_to']) ? (int) $validated['assigned_to'] : ($task->assigned_to ? (int) $task->assigned_to : null);
+        if ($defaultAssignee !== null) {
+            $attrs['assigned_to'] = $defaultAssignee;
         }
         $subtask = $task->subtasks()->create($attrs);
 
@@ -166,6 +167,13 @@ class TaskController extends BaseApiController
             'title' => 'sometimes|required|string|max:255',
             'is_completed' => 'sometimes|boolean',
         ]);
+
+        $user = $request->user();
+        $isDeptHeadOrAdmin = $user->isAdmin() || $user->isManager();
+        $isSubtaskAssignee = $subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id;
+        if (array_key_exists('is_completed', $validated) && ! $isDeptHeadOrAdmin && ! $isSubtaskAssignee) {
+            abort(403, 'You can only mark sub-tasks assigned to you as complete.');
+        }
 
         $subtask->update([
             'title' => $validated['title'] ?? $subtask->title,

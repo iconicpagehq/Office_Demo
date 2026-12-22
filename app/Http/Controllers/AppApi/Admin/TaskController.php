@@ -198,8 +198,9 @@ class TaskController extends BaseApiController
             'is_completed' => false,
             'sort_order' => $nextOrder,
         ];
-        if (! empty($validated['assigned_to'])) {
-            $attrs['assigned_to'] = $validated['assigned_to'];
+        $defaultAssignee = ! empty($validated['assigned_to']) ? (int) $validated['assigned_to'] : ($task->assigned_to ? (int) $task->assigned_to : null);
+        if ($defaultAssignee !== null) {
+            $attrs['assigned_to'] = $defaultAssignee;
         }
         $subtask = $task->subtasks()->create($attrs);
 

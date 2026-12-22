@@ -1099,7 +1099,7 @@ class TaskController extends Controller
                     'avatar_url' => $subtask->assignee->avatar_url,
                 ] : null,
                 'is_completed' => (bool) $subtask->is_completed,
-                'can_toggle' => $canUpdateTask || ($currentUser && $subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $currentUser->id),
+                'can_toggle' => $currentUser && ($currentUser->isAdmin() || $currentUser->isManager() || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $currentUser->id)),
                 'sort_order' => (int) $subtask->sort_order,
             ])->values()->all();
         }
