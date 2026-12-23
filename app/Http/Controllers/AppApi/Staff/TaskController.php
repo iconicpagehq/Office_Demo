@@ -95,13 +95,16 @@ class TaskController extends BaseApiController
 
         $validated = $request->validate([
             'status' => ['required', Rule::in(array_keys(Task::STATUSES))],
+            'progress' => 'nullable|integer|min:0|max:100',
+            'comment' => 'nullable|string|max:1000',
         ]);
 
         $task = $taskService->updateStatus(
             $task,
+            $request->user(),
             $validated['status'],
-            $request->user()->id,
-            $request->user()->isAdmin()
+            $validated['progress'] ?? null,
+            $validated['comment'] ?? null
         );
 
         return $this->sendResponse(
@@ -116,9 +119,15 @@ class TaskController extends BaseApiController
 
         $validated = $request->validate([
             'comment' => 'required|string|max:5000',
+            'parent_id' => 'nullable|exists:task_comments,id',
         ]);
 
-        $comment = $taskService->addComment($task, $validated['comment'], $request->user()->id);
+        $comment = $taskService->addComment(
+            $task,
+            $request->user(),
+            $validated['comment'],
+            $validated['parent_id'] ?? null
+        );
 
         return $this->sendResponse([
             'id' => $comment->id,

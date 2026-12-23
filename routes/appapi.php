@@ -182,6 +182,14 @@ Route::prefix('v1')->name('app.')->group(function () {
             Route::post('attendance', [Admin\AttendanceController::class, 'store']);
             Route::match(['put', 'patch'], 'attendance/{attendance}', [Admin\AttendanceController::class, 'update'])->whereNumber('attendance');
             Route::delete('attendance/{attendance}', [Admin\AttendanceController::class, 'destroy'])->whereNumber('attendance');
+
+            // Leaves
+            Route::get('leaves', [Admin\LeaveController::class, 'index']);
+            Route::get('leaves/balances', [Admin\LeaveController::class, 'balances']);
+            Route::post('leaves/balances/{balance}', [Admin\LeaveController::class, 'updateBalance'])->whereNumber('balance');
+            Route::get('leaves/types', [Admin\LeaveController::class, 'types']);
+            Route::post('leaves/types', [Admin\LeaveController::class, 'storeType']);
+            Route::match(['put', 'patch'], 'leaves/types/{type}', [Admin\LeaveController::class, 'updateType'])->whereNumber('type');
             Route::delete('content/media/{media}', [Admin\ContentController::class, 'deleteMedia']);
             Route::get('content/media/{media}', [Admin\ContentController::class, 'previewMedia']);
             Route::get('content/media/{media}/download', [Admin\ContentController::class, 'downloadMedia']);
