@@ -28,9 +28,9 @@ class InvoiceWhatsappService
     /**
      * @return WaMessage|null null when the customer has no number to send to
      */
-    public function queueInvoice(Invoice $invoice, ?int $userId = null, string $caption = ''): ?WaMessage
+    public function queueInvoice(Invoice $invoice, ?int $userId = null, string $caption = '', ?string $phoneOverride = null): ?WaMessage
     {
-        $phone = WaPhone::normalize($invoice->customer?->phone);
+        $phone = WaPhone::normalize($phoneOverride ?: $invoice->customer?->phone);
 
         if ($phone === null) {
             Log::warning('Invoice WhatsApp send skipped: customer has no usable phone number', [

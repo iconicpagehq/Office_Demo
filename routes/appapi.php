@@ -173,6 +173,15 @@ Route::prefix('v1')->name('app.')->group(function () {
             Route::post('content/{post}/publish', [Admin\ContentController::class, 'publish']);
             Route::post('content/{post}/fail', [Admin\ContentController::class, 'fail']);
             Route::post('content/{post}/reschedule', [Admin\ContentController::class, 'reschedule']);
+
+            // Attendance
+            Route::get('attendance', [Admin\AttendanceController::class, 'daily']);
+            Route::get('attendance/daily', [Admin\AttendanceController::class, 'daily']);
+            Route::get('attendance/monthly', [Admin\AttendanceController::class, 'monthly']);
+            Route::post('attendance/mark-absents', [Admin\AttendanceController::class, 'markAbsents']);
+            Route::post('attendance', [Admin\AttendanceController::class, 'store']);
+            Route::match(['put', 'patch'], 'attendance/{attendance}', [Admin\AttendanceController::class, 'update'])->whereNumber('attendance');
+            Route::delete('attendance/{attendance}', [Admin\AttendanceController::class, 'destroy'])->whereNumber('attendance');
             Route::delete('content/media/{media}', [Admin\ContentController::class, 'deleteMedia']);
             Route::get('content/media/{media}', [Admin\ContentController::class, 'previewMedia']);
             Route::get('content/media/{media}/download', [Admin\ContentController::class, 'downloadMedia']);

@@ -209,7 +209,75 @@ class WaLeadWhatsappController extends Controller
                 'created_at' => optional($m->created_at)->toIso8601String(),
             ]);
 
-        return response()->json(['success' => true, 'data' => $rows]);
+        $lead->loadMissing(['convertedCustomer.contacts', 'convertedCustomer.brandsRelation']);
+        $phones = [];
+        $seenPhones = [];
+        $addPhone = static function (?string $raw, string $label, bool $isPrimary = false) use (&$phones, &$seenPhones): void {
+            $trimmed = trim((string) $raw);
+            if ($trimmed === '') {
+                return;
+            }
+            $key = preg_replace('/\D+/', '', $trimmed) ?: $trimmed;
+            if (isset($seenPhones[$key])) {
+                return;
+            }
+            $seenPhones[$key] = true;
+            $phones[] = [
+                'phone' => $trimmed,
+                'label' => $label,
+                'is_primary' => $isPrimary,
+            ];
+        };
+
+        $addPhone($lead->phone, trim(($lead->name ?? 'Lead').' (Primary)'), true);
+        if (is_array($lead->extra_fields)) {
+            $additional = $lead->extra_fields['additional_phones'] ?? null;
+            if (is_array($additional)) {
+                foreach ($additional as $idx => $item) {
+                    if (is_array($item)) {
+                        $num = $item['phone'] ?? '';
+                        $lbl = trim((string) ($item['label'] ?? '')) ?: 'Additional #'.($idx + 1);
+                        $addPhone((string) $num, $lbl);
+                    } elseif (is_scalar($item)) {
+                        $addPhone((string) $item, 'Additional #'.($idx + 1));
+                    }
+                }
+            }
+            foreach ($lead->extra_fields as $k => $v) {
+                if (! is_scalar($v)) {
+                    continue;
+                }
+                if (preg_match('/phone|mobile|whatsapp|contact/i', (string) $k)) {
+                    $addPhone((string) $v, ucfirst(str_replace('_', ' ', (string) $k)));
+                }
+            }
+        }
+        $customer = $lead->convertedCustomer;
+        if ($customer) {
+            $addPhone($customer->phone, trim(($customer->name ?? 'Customer').' (Customer)'), false);
+            foreach ($customer->contacts as $contact) {
+                $label = trim($contact->name.($contact->designation ? ' · '.$contact->designation : ''));
+                $addPhone($contact->phone, $label ?: 'Contact', (bool) $contact->is_primary);
+            }
+        }
+
+        $brands = collect([$lead->company])
+            ->merge($customer ? $customer->brands_list : [])
+            ->merge($customer ? $customer->brandsRelation->pluck('name') : [])
+            ->map(fn ($b) => trim((string) $b))
+            ->filter()
+            ->unique(fn ($b) => mb_strtolower($b))
+            ->values()
+            ->all();
+
+        return response()->json([
+            'success' => true,
+            'data' => $rows,
+            'recipient_options' => [
+                'phones' => $phones,
+                'brands' => $brands,
+            ],
+        ]);
     }
 
     /**

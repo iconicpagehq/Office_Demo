@@ -43,6 +43,8 @@ class StoreLeadRequest extends FormRequest
             'lead_sheet_id' => 'nullable|exists:lead_sheets,id',
             'status' => 'nullable|in:new,contacted,follow_up,interested,qualified,converted,won,lost',
             'assigned_to' => 'nullable|exists:users,id',
+            'extra_fields' => 'nullable|array',
+            'extra_fields.*' => 'nullable',
         ]);
     }
 

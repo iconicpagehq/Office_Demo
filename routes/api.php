@@ -20,7 +20,7 @@ use App\Http\Controllers\Api\AuthController;
 */
 
 Route::controller(AuthController::class)->group(function () {
-    Route::post('login', 'login')->middleware('throttle:10,1');
+    Route::post('login', 'login')->middleware('throttle:60,1');
 });
 
 // wa-gateway -> Laravel. Server-to-server, authenticated by the shared
@@ -777,6 +777,7 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
     // ---- Admin: Client reporting -------------------------------------------
     Route::prefix('admin/client-reporting')->middleware('permission:client_reporting.manage')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\ClientReportingController::class, 'index']);
+        Route::post('customers', [\App\Http\Controllers\Admin\ClientReportingController::class, 'storeCustomer']);
         Route::get('customers/{customer}', [\App\Http\Controllers\Admin\ClientReportingController::class, 'show'])
             ->whereNumber('customer');
         Route::patch('customers/{customer}/portal', [\App\Http\Controllers\Admin\ClientReportingController::class, 'updatePortal'])

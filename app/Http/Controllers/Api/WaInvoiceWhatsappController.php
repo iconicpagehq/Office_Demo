@@ -21,6 +21,8 @@ class WaInvoiceWhatsappController extends Controller
 
         $validated = $request->validate([
             'caption' => ['nullable', 'string', 'max:'.config('whatsapp.max_body_length', 4096)],
+            'phone' => ['nullable', 'string', 'max:32'],
+            'brand' => ['nullable', 'string', 'max:150'],
         ]);
 
         if (in_array($invoice->status, ['paid', 'cancelled'], true)) {
@@ -41,7 +43,8 @@ class WaInvoiceWhatsappController extends Controller
             $message = $service->queueInvoice(
                 $invoice,
                 $request->user()->id,
-                (string) ($validated['caption'] ?? '')
+                (string) ($validated['caption'] ?? ''),
+                $validated['phone'] ?? null
             );
         } catch (\Throwable $e) {
             // A DomPDF failure is the realistic one here. The invoice is
@@ -103,6 +106,51 @@ class WaInvoiceWhatsappController extends Controller
                 'created_at' => optional($m->created_at)->toIso8601String(),
             ]);
 
-        return response()->json(['success' => true, 'data' => $rows]);
+        $customer = $invoice->customer?->loadMissing(['contacts', 'brandsRelation']);
+        $phones = [];
+        $seenPhones = [];
+        $addPhone = static function (?string $raw, string $label, bool $isPrimary = false) use (&$phones, &$seenPhones): void {
+            $trimmed = trim((string) $raw);
+            if ($trimmed === '') {
+                return;
+            }
+            $key = preg_replace('/\D+/', '', $trimmed) ?: $trimmed;
+            if (isset($seenPhones[$key])) {
+                return;
+            }
+            $seenPhones[$key] = true;
+            $phones[] = [
+                'phone' => $trimmed,
+                'label' => $label,
+                'is_primary' => $isPrimary,
+            ];
+        };
+
+        if ($customer) {
+            $addPhone($customer->phone, trim(($customer->name ?? 'Primary').' (Primary)'), true);
+            foreach ($customer->contacts as $contact) {
+                $label = trim($contact->name.($contact->designation ? ' · '.$contact->designation : ''));
+                $addPhone($contact->phone, $label ?: 'Contact', (bool) $contact->is_primary);
+            }
+        }
+
+        $brands = $customer
+            ? collect($customer->brands_list)
+                ->merge($customer->brandsRelation->pluck('name'))
+                ->map(fn ($b) => trim((string) $b))
+                ->filter()
+                ->unique(fn ($b) => mb_strtolower($b))
+                ->values()
+                ->all()
+            : [];
+
+        return response()->json([
+            'success' => true,
+            'data' => $rows,
+            'recipient_options' => [
+                'phones' => $phones,
+                'brands' => $brands,
+            ],
+        ]);
     }
 }

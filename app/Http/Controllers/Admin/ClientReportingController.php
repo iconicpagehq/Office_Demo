@@ -7,6 +7,7 @@ use App\Http\Controllers\Concerns\SerializesAdmin;
 use App\Http\Controllers\Controller;
 use App\Models\ContentPost;
 use App\Models\Customer;
+use App\Models\Lead;
 use App\Models\Project;
 use App\Models\User;
 use App\Rbac\Rbac;
@@ -42,6 +43,10 @@ class ClientReportingController extends Controller
 
         $customers = $query->orderBy('name')->paginate(15)->withQueryString();
         $unlinkedProjectsCount = Project::query()->whereNull('customer_id')->count();
+        $leads = Lead::query()
+            ->latest('id')
+            ->limit(300)
+            ->get(['id', 'name', 'company', 'email', 'phone']);
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'data' => [
@@ -57,10 +62,62 @@ class ClientReportingController extends Controller
                     'projects_count' => $customer->projects_count,
                 ]),
                 'unlinked_projects_count' => $unlinkedProjectsCount,
+                'leads' => $leads,
             ]]);
         }
 
         return view('admin.client_reporting.index', compact('customers', 'unlinkedProjectsCount'));
+    }
+
+    public function storeCustomer(Request $request)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        $validated = $request->validate([
+            'lead_id' => ['nullable', 'integer', 'exists:leads,id'],
+            'name' => ['required', 'string', 'max:150'],
+            'company' => ['nullable', 'string', 'max:150'],
+            'email' => ['required', 'string', 'email', 'max:191'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'portal_enabled' => ['sometimes', 'boolean'],
+            'create_portal_user' => ['sometimes', 'boolean'],
+        ]);
+
+        $portalEnabled = $request->boolean('portal_enabled', true);
+
+        $customer = Customer::create([
+            'name' => $validated['name'],
+            'company' => $validated['company'] ?? null,
+            'email' => $validated['email'],
+            'phone' => $validated['phone'] ?? null,
+            'status' => 'active',
+            'portal_enabled' => $portalEnabled,
+            'created_by' => $request->user()?->id,
+        ]);
+
+        if (! empty($validated['lead_id'])) {
+            Lead::whereKey((int) $validated['lead_id'])
+                ->whereNull('converted_to_customer_id')
+                ->update(['converted_to_customer_id' => $customer->id]);
+        }
+
+        if ($request->boolean('create_portal_user', true)) {
+            $this->provisioning->createUser($customer, [
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => "Client panel for {$customer->name} created.",
+            'data' => [
+                'customer' => [
+                    'id' => $customer->id,
+                    'name' => $customer->name,
+                ],
+            ],
+        ], 201);
     }
 
     public function show(Request $request, Customer $customer)
