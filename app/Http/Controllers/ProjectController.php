@@ -1277,6 +1277,7 @@ class ProjectController extends Controller
     private function canCreateProject(User $user): bool
     {
         return $user->isAdmin()
+            || ($user->isManager() && ! $user->isHr())
             || $user->can('tasks.create')
             || ($user->isSales() && $user->can('customers.edit'));
     }
