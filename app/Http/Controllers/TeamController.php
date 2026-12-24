@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Attendance;
 use App\Models\LeaveRequest;
 use App\Models\User;
+use App\Services\AttendanceDayStatus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -103,12 +104,7 @@ class TeamController extends Controller
             $att = $todayAttendances->get($member->id);
             $leave = $todayLeaves->get($member->id);
 
-            $status = 'not_clocked_in';
-            if ($leave) {
-                $status = 'on_leave';
-            } elseif ($att) {
-                $status = $att->status; // present, late, half_day, absent
-            }
+            $status = AttendanceDayStatus::for($att, $leave);
 
             // Monthly stats
             $monthRecords = $monthlyAttendances->get($member->id, collect());

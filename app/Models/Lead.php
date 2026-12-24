@@ -479,6 +479,7 @@ class Lead extends Model
                 'description' => trim((string) ($input['project_description'] ?? '')) ?: null,
                 'customer_id' => $customer->id,
                 'client_name' => $customer->company ?: $customer->name,
+                'client_visible' => true,
                 'department' => $department,
                 'start_date' => $startDate,
                 'due_date' => ! empty($input['delivery_date']) ? $input['delivery_date'] : null,

@@ -73,21 +73,36 @@ class ProjectController extends BaseApiController
 
     public function store(Request $request)
     {
+        $user = $request->user();
+        abort_unless(
+            $user->isAdmin()
+            || ($user->isManager() && ! $user->isHr())
+            || $user->can('tasks.create')
+            || ($user->isSales() && $user->can('customers.edit')),
+            403,
+            'You do not have permission to create projects.'
+        );
+
         $validated = $this->validateProject($request, false);
+        $department = $user->isAdmin()
+            ? ($validated['department'] ?? null)
+            : ($validated['department'] ?? $user->department);
 
         $project = Project::create([
             'title' => $validated['title'],
             'description' => $validated['description'] ?? null,
             'client_name' => $validated['client_name'] ?? null,
             'customer_id' => $validated['customer_id'] ?? null,
-            'client_visible' => (bool) ($validated['client_visible'] ?? false),
+            'client_visible' => array_key_exists('client_visible', $validated)
+                ? (bool) $validated['client_visible']
+                : ! empty($validated['customer_id']),
             'client_update' => $validated['client_update'] ?? null,
             'client_updated_at' => filled($validated['client_update'] ?? null) ? now() : null,
-            'department' => $validated['department'] ?? null,
+            'department' => $department,
             'status' => $validated['status'] ?? 'active',
             'color' => $validated['color'] ?? 'indigo',
             'due_date' => $validated['due_date'] ?? null,
-            'created_by' => $request->user()->id,
+            'created_by' => $user->id,
         ]);
 
         return $this->sendResponse($this->projectPayload($project->load('customer')), 'Project created.', 201);

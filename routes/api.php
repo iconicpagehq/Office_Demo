@@ -1037,6 +1037,17 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
             ->middleware('permission:xp_adjust');
     });
 
+    // ---- Admin assistant (read-only chat over business data) -----------------
+    // The third throttle argument gives it its own counter; without it the
+    // limit would be shared with every other API call the admin makes.
+    Route::prefix('admin/assistant')->middleware('admin')->group(function () {
+        Route::get('conversations', [\App\Http\Controllers\Api\AssistantController::class, 'index']);
+        Route::get('conversations/{conversation}', [\App\Http\Controllers\Api\AssistantController::class, 'show'])->whereNumber('conversation');
+        Route::delete('conversations/{conversation}', [\App\Http\Controllers\Api\AssistantController::class, 'destroy'])->whereNumber('conversation');
+        Route::post('messages', [\App\Http\Controllers\Api\AssistantController::class, 'send'])
+            ->middleware('throttle:20,1,assistant');
+    });
+
     // ---- Finance (Company Project Finance + All-Over Company Ledger) ---------
     Route::prefix('finance')->group(function () {
         Route::get('/', [\App\Http\Controllers\Api\FinanceController::class, 'index']);

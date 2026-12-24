@@ -684,7 +684,9 @@ class ProjectController extends Controller
 
         if ($canManagePortal) {
             $customerId = $attributes['customer_id'] ?? null;
-            $clientVisible = (bool) ($validated['client_visible'] ?? false);
+            $clientVisible = array_key_exists('client_visible', $validated)
+                ? (bool) $validated['client_visible']
+                : ($customerId !== null);
             if ($clientVisible && $customerId === null) {
                 throw ValidationException::withMessages(['client_visible' => 'Select a customer before sharing this project in the client portal.']);
             }
@@ -693,6 +695,8 @@ class ProjectController extends Controller
             $attributes['client_visible'] = $clientVisible;
             $attributes['client_update'] = $clientUpdate;
             $attributes['client_updated_at'] = $clientUpdate !== null ? now() : null;
+        } elseif (($attributes['customer_id'] ?? null) !== null) {
+            $attributes['client_visible'] = true;
         }
 
         $normalizedTitle = mb_strtolower(trim((string) $attributes['title']));

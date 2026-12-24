@@ -115,7 +115,6 @@ Route::prefix('v1')->name('app.')->group(function () {
 
             // Projects
             Route::get('projects', [Admin\ProjectController::class, 'index']);
-            Route::post('projects', [Admin\ProjectController::class, 'store']);
             Route::get('projects/{project}', [Admin\ProjectController::class, 'show']);
             Route::put('projects/{project}', [Admin\ProjectController::class, 'update']);
             Route::delete('projects/{project}', [Admin\ProjectController::class, 'destroy']);
@@ -185,14 +184,19 @@ Route::prefix('v1')->name('app.')->group(function () {
 
             // Leaves
             Route::get('leaves', [Admin\LeaveController::class, 'index']);
-            Route::get('leaves/balances', [Admin\LeaveController::class, 'balances']);
-            Route::post('leaves/balances/{balance}', [Admin\LeaveController::class, 'updateBalance'])->whereNumber('balance');
             Route::get('leaves/types', [Admin\LeaveController::class, 'types']);
             Route::post('leaves/types', [Admin\LeaveController::class, 'storeType']);
             Route::match(['put', 'patch'], 'leaves/types/{type}', [Admin\LeaveController::class, 'updateType'])->whereNumber('type');
             Route::delete('content/media/{media}', [Admin\ContentController::class, 'deleteMedia']);
             Route::get('content/media/{media}', [Admin\ContentController::class, 'previewMedia']);
             Route::get('content/media/{media}/download', [Admin\ContentController::class, 'downloadMedia']);
+        });
+
+        // ---- Admin/HR/Manager Shared Endpoints -----------------------------
+        Route::prefix('admin')->name('admin.')->middleware('staff')->group(function () {
+            Route::post('projects', [Admin\ProjectController::class, 'store']);
+            Route::get('leaves/balances', [Admin\LeaveController::class, 'balances'])->middleware('permission:leaves.view');
+            Route::post('leaves/balances/{balance}', [Admin\LeaveController::class, 'updateBalance'])->whereNumber('balance')->middleware('permission:leaves.settings');
         });
 
         // ---- Staff (Admin, Manager, Sales, HR, Employee) -------------------
@@ -221,6 +225,7 @@ Route::prefix('v1')->name('app.')->group(function () {
 
             // Projects & Progress Updates
             Route::get('projects', [Staff\ProjectController::class, 'index']);
+            Route::post('projects', [Admin\ProjectController::class, 'store']);
             Route::get('projects/{project}', [Staff\ProjectController::class, 'show'])->whereNumber('project');
             Route::get('projects/{project}/updates', [Staff\ProjectController::class, 'updates'])->whereNumber('project');
             Route::post('projects/{project}/updates', [Staff\ProjectController::class, 'storeUpdate'])->whereNumber('project');
@@ -230,6 +235,7 @@ Route::prefix('v1')->name('app.')->group(function () {
             Route::get('tasks', [Staff\TaskController::class, 'index']);
             Route::get('tasks/stats', [Staff\TaskController::class, 'stats']);
             Route::get('tasks/{task}', [Staff\TaskController::class, 'show'])->whereNumber('task');
+            Route::match(['put', 'patch'], 'tasks/{task}', [Staff\TaskController::class, 'update'])->whereNumber('task');
             Route::patch('tasks/{task}/status', [Staff\TaskController::class, 'updateStatus'])->whereNumber('task');
             Route::post('tasks/{task}/comments', [Staff\TaskController::class, 'addComment'])->whereNumber('task');
             Route::post('tasks/{task}/subtasks', [Staff\TaskController::class, 'addSubtask'])->whereNumber('task');

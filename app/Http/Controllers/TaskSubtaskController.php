@@ -59,7 +59,8 @@ class TaskSubtaskController extends Controller
         $user = $request->user();
         $isDeptHeadOrAdmin = $user->isAdmin() || $user->isManager();
         $canManageTask = $isDeptHeadOrAdmin || $user->can('update', $task);
-        $isSubtaskAssignee = $subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id;
+        $isTaskOwner = $task->assigned_to !== null && (int) $task->assigned_to === (int) $user->id;
+        $isSubtaskAssignee = ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id) || $isTaskOwner;
 
         if (! $canManageTask && ! $isSubtaskAssignee) {
             abort(403, 'You do not have permission to update this sub-task.');

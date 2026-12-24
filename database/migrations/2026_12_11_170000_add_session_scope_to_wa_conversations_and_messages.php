@@ -29,10 +29,18 @@ return new class extends Migration
 
         // Backfill existing conversations from their assignee_id or created_by
         DB::statement('UPDATE wa_conversations SET owner_user_id = COALESCE(assignee_id, created_by) WHERE owner_user_id IS NULL');
-        DB::statement("UPDATE wa_conversations SET session_key = CONCAT('user_', owner_user_id) WHERE owner_user_id IS NOT NULL AND session_key = 'default'");
+        // SQLite (tests) has no CONCAT().
+        $key = DB::getDriverName() === 'sqlite' ? "'user_' || owner_user_id" : "CONCAT('user_', owner_user_id)";
+        DB::statement("UPDATE wa_conversations SET session_key = {$key} WHERE owner_user_id IS NOT NULL AND session_key = 'default'");
 
         DB::statement('UPDATE wa_messages SET owner_user_id = sent_by WHERE owner_user_id IS NULL AND sent_by IS NOT NULL');
-        DB::statement("UPDATE wa_messages m INNER JOIN wa_conversations c ON c.id = m.conversation_id SET m.owner_user_id = COALESCE(m.owner_user_id, c.owner_user_id), m.session_key = c.session_key");
+        // Correlated subqueries, not UPDATE ... JOIN, so SQLite (tests) accepts it too.
+        DB::statement('
+            UPDATE wa_messages SET
+                owner_user_id = COALESCE(owner_user_id, (SELECT c.owner_user_id FROM wa_conversations c WHERE c.id = wa_messages.conversation_id)),
+                session_key = (SELECT c.session_key FROM wa_conversations c WHERE c.id = wa_messages.conversation_id)
+            WHERE EXISTS (SELECT 1 FROM wa_conversations c WHERE c.id = wa_messages.conversation_id)
+        ');
 
         Schema::table('wa_conversations', function (Blueprint $table) {
             $table->dropUnique('wa_conversations_phone_unique');

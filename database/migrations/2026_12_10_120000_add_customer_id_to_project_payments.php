@@ -32,11 +32,11 @@ return new class extends Migration
         });
 
         // Backfill customer_id for existing project payments linked to a customer project
+        // A correlated subquery, not UPDATE ... JOIN, so SQLite (tests) accepts it too.
         DB::statement('
-            UPDATE project_payments pp
-            INNER JOIN projects p ON p.id = pp.project_id
-            SET pp.customer_id = p.customer_id
-            WHERE pp.customer_id IS NULL AND p.customer_id IS NOT NULL
+            UPDATE project_payments
+            SET customer_id = (SELECT p.customer_id FROM projects p WHERE p.id = project_payments.project_id)
+            WHERE customer_id IS NULL
         ');
     }
 

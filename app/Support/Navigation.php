@@ -47,6 +47,12 @@ final class Navigation
                 || ($user->isSales() && $user->can('customers.view'));
         }
 
+        // The assistant reads every module, so it is admin only and has no
+        // permission that could be ticked on for another role.
+        if ($permission === 'assistant.use') {
+            return $user->isAdmin();
+        }
+
         // Employee Costing report: governed by reports.costing (Admin passes via Gate::before)
         if ($permission === 'reports.costing') {
             return $user->can('reports.costing');
@@ -144,7 +150,7 @@ final class Navigation
             // Users is included because login/account management is admin-only, and
             // Employee KYC because admin is the final reviewer of a submission.
             if ($user && $user->isAdmin() && ($section['label'] ?? '') === 'Administration') {
-                $allowedLabels = ['Roles & Permissions', 'Client Reporting', 'Users', 'Departments', 'Employee KYC', 'Audit Log', 'Gamification'];
+                $allowedLabels = ['Assistant', 'Roles & Permissions', 'Client Reporting', 'Users', 'Departments', 'Employee KYC', 'Audit Log', 'Gamification'];
                 if (! in_array($item['label'] ?? '', $allowedLabels, true)) {
                     continue;
                 }

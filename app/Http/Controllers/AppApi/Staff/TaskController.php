@@ -89,6 +89,34 @@ class TaskController extends BaseApiController
         return $this->sendResponse($this->taskPayload($task, true), 'Task loaded.');
     }
 
+    public function update(Request $request, Task $task, TaskService $taskService)
+    {
+        $task = Task::query()->forUser($request->user()->id)->findOrFail($task->id);
+        abort_unless($request->user()->can('update', $task), 403, 'You do not have permission to update this task.');
+
+        $validated = $request->validate([
+            'title' => 'sometimes|required|string|max:255',
+            'description' => 'nullable|string',
+            'expected_outcomes' => 'nullable|string',
+            'priority' => ['sometimes', 'required', Rule::in(array_keys(Task::PRIORITIES))],
+            'start_date' => 'nullable|date',
+            'due_date' => 'nullable|date',
+            'progress' => 'nullable|integer|min:0|max:100',
+            'project_id' => 'nullable|exists:projects,id',
+            'review_required' => 'nullable|boolean',
+            'assigned_to' => 'nullable|exists:users,id',
+            'department' => 'nullable|string|max:60',
+            'status' => ['nullable', Rule::in(array_keys(Task::STATUSES))],
+        ]);
+
+        $task = $taskService->updateTask($task, $request->user(), $validated);
+
+        return $this->sendResponse(
+            $this->taskPayload($task->load(['assignee', 'creator', 'project'])),
+            'Task updated.'
+        );
+    }
+
     public function updateStatus(Request $request, Task $task, TaskService $taskService)
     {
         $task = Task::query()->forUser($request->user()->id)->findOrFail($task->id);
@@ -179,7 +207,8 @@ class TaskController extends BaseApiController
 
         $user = $request->user();
         $isDeptHeadOrAdmin = $user->isAdmin() || $user->isManager();
-        $isSubtaskAssignee = $subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id;
+        $isTaskOwner = $task->assigned_to !== null && (int) $task->assigned_to === (int) $user->id;
+        $isSubtaskAssignee = ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id) || $isTaskOwner;
         if (array_key_exists('is_completed', $validated) && ! $isDeptHeadOrAdmin && ! $isSubtaskAssignee) {
             abort(403, 'You can only mark sub-tasks assigned to you as complete.');
         }
@@ -190,6 +219,7 @@ class TaskController extends BaseApiController
                 ? (bool) $validated['is_completed']
                 : ! $subtask->is_completed,
         ]);
+        $task->syncProgressFromSubtasks();
 
         return $this->sendResponse([
             'id' => $subtask->id,

@@ -13,6 +13,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\Rbac\DataScope;
 use App\Rbac\Rbac;
+use App\Services\TeamCapacityService;
 use App\Support\Navigation;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -668,56 +669,9 @@ class DashboardController extends BaseApiController
         ];
 
         // 6. Team Capacity (open tasks per active non-admin employee)
-        $openTaskRows = Task::query()
-            ->whereNotNull('assigned_to')
-            ->whereNotIn('status', ['completed', 'cancelled'])
-            ->select(
-                'assigned_to',
-                DB::raw('COUNT(*) as open_tasks'),
-                DB::raw("SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) as in_progress_tasks"),
-                DB::raw('SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END) as overdue_tasks')
-            )
-            ->addBinding($todayDate, 'select')
-            ->groupBy('assigned_to')
-            ->get()
-            ->keyBy('assigned_to');
-
-        $employees = User::active()
-            ->whereDoesntHave('roles', fn ($q) => $q->where('name', Rbac::ADMIN_ROLE))
-            ->select('id', 'name', 'department', 'designation')
-            ->get();
-
-        $totalOpenTasks = 0;
-        $totalOverdueTasks = 0;
-
-        $capacityList = $employees->map(function (User $emp) use ($openTaskRows, &$totalOpenTasks, &$totalOverdueTasks) {
-            $row = $openTaskRows->get($emp->id);
-            $open = (int) ($row->open_tasks ?? 0);
-            $overdue = (int) ($row->overdue_tasks ?? 0);
-            $inProgress = (int) ($row->in_progress_tasks ?? 0);
-            $totalOpenTasks += $open;
-            $totalOverdueTasks += $overdue;
-
-            return [
-                'id' => $emp->id,
-                'name' => $emp->name,
-                'department' => $emp->department ?: ($emp->designation ?: 'Team'),
-                'open_tasks' => $open,
-                'in_progress_tasks' => $inProgress,
-                'overdue_tasks' => $overdue,
-            ];
-        })
-            ->sort(function (array $a, array $b) {
-                if ($a['open_tasks'] !== $b['open_tasks']) {
-                    return $b['open_tasks'] <=> $a['open_tasks'];
-                }
-                if ($a['overdue_tasks'] !== $b['overdue_tasks']) {
-                    return $b['overdue_tasks'] <=> $a['overdue_tasks'];
-                }
-
-                return strcasecmp($a['name'], $b['name']);
-            })
-            ->values();
+        $capacityList = app(TeamCapacityService::class)->members($todayDate);
+        $totalOpenTasks = $capacityList->sum('open_tasks');
+        $totalOverdueTasks = $capacityList->sum('overdue_tasks');
 
         return [
             'kpis' => [
