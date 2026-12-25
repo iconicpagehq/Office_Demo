@@ -200,7 +200,7 @@ trait SerializesContent
         return $payload;
     }
 
-    protected function contentFormMeta($brands, $employees, $reviewers, $clients): array
+    protected function contentFormMeta($brands, $employees, $reviewers, $clients, $projects = null): array
     {
         $userSummary = fn ($user) => [
             'id' => $user->id,
@@ -210,6 +210,12 @@ trait SerializesContent
 
         return [
             'brands' => $brands->map(fn (Brand $brand) => $this->contentBrandPayload($brand))->values(),
+            'projects' => collect($projects ?? [])->map(fn ($project) => [
+                'id' => $project->id,
+                'name' => $project->title,
+                'department' => $project->department,
+                'customer_id' => $project->customer_id,
+            ])->values(),
             'clients' => $clients->map(fn ($client) => [
                 'id' => $client->id,
                 'name' => $client->name,

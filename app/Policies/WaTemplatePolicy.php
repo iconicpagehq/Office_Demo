@@ -22,12 +22,12 @@ class WaTemplatePolicy extends BasePolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->can('whatsapp.view');
+        return $user->can('whatsapp.view') || $user->can('invoices.send');
     }
 
     public function view(User $user, WaTemplate $template): bool
     {
-        return $user->can('whatsapp.view');
+        return $user->can('whatsapp.view') || $user->can('invoices.send');
     }
 
     public function create(User $user): bool

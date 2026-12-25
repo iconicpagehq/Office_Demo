@@ -15,7 +15,10 @@ class ToolRegistry
         Tools\GetEmployeeStatus::class,
         Tools\GetProject::class,
         Tools\GetInvoices::class,
+        Tools\GetLeads::class,
+        Tools\ChangeLead::class,
         Tools\GetAttendance::class,
+        Tools\CreateTask::class,
     ];
 
     /**

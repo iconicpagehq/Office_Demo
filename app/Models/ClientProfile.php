@@ -28,12 +28,17 @@ class ClientProfile extends Model
         'current_step',
         'questionnaire',
         'completed_at',
+        'cooldown_until',
+        'portal_approved_at',
+        'portal_approved_by',
     ];
 
     protected $casts = [
         'current_step' => 'integer',
         'questionnaire' => 'array',
         'completed_at' => 'datetime',
+        'cooldown_until' => 'datetime',
+        'portal_approved_at' => 'datetime',
     ];
 
     public function user(): BelongsTo
@@ -44,5 +49,23 @@ class ClientProfile extends Model
     public function isComplete(): bool
     {
         return $this->completed_at !== null;
+    }
+
+    public function isInCooldown(): bool
+    {
+        return $this->completed_at !== null
+            && $this->portal_approved_at === null
+            && $this->cooldown_until !== null
+            && $this->cooldown_until->isFuture();
+    }
+
+    public function cooldownEndsAt(): ?\Carbon\Carbon
+    {
+        return $this->isInCooldown() ? $this->cooldown_until : null;
+    }
+
+    public function canAccessPortal(): bool
+    {
+        return $this->isComplete() && ! $this->isInCooldown();
     }
 }

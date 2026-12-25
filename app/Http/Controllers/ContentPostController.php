@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\SerializesContent;
 use App\Http\Requests\StoreContentPostRequest;
 use App\Http\Requests\UpdateContentPostRequest;
 use App\Models\Brand;
+use App\Models\Project;
 use App\Models\ContentMedia;
 use App\Models\ContentPost;
 use App\Models\Customer;
@@ -150,6 +151,7 @@ class ContentPostController extends Controller
         $this->authorize('create', ContentPost::class);
 
         $brands = Brand::with(['socialAccounts', 'client'])->where('is_active', true)->orderBy('name')->get();
+        $projects = Project::query()->where('status', '!=', 'archived')->orderBy('title')->get();
         $clients = Customer::orderBy('name')->get();
 
         $currentUser = $request->user();
@@ -165,7 +167,7 @@ class ContentPostController extends Controller
         $selectedDate = $request->input('date');
 
         if ($request->wantsJson()) {
-            return response()->json(['success' => true, 'data' => $this->contentFormMeta($brands, $employees, $reviewers, $clients) + [
+            return response()->json(['success' => true, 'data' => $this->contentFormMeta($brands, $employees, $reviewers, $clients, $projects) + [
                 'selected_brand_id' => $selectedBrandId,
                 'selected_date' => $selectedDate,
             ]]);
@@ -262,6 +264,7 @@ class ContentPostController extends Controller
         $post->loadMissing(['brand.socialAccounts', 'client', 'platformSchedules']);
 
         $brands = Brand::with(['socialAccounts', 'client'])->where('is_active', true)->orderBy('name')->get();
+        $projects = Project::query()->where('status', '!=', 'archived')->orderBy('title')->get();
         $clients = Customer::orderBy('name')->get();
         
         $currentUser = $request->user();

@@ -788,6 +788,8 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
             ->whereNumber('customer');
         Route::post('customers/{customer}/users/{user}/toggle', [\App\Http\Controllers\Admin\ClientReportingController::class, 'toggleUser'])
             ->whereNumber('customer')->whereNumber('user');
+        Route::patch('customers/{customer}/users/{user}/cooldown', [\App\Http\Controllers\Admin\ClientReportingController::class, 'updateCooldown'])
+            ->whereNumber('customer')->whereNumber('user');
         Route::delete('customers/{customer}/users/{user}', [\App\Http\Controllers\Admin\ClientReportingController::class, 'detachUser'])
             ->whereNumber('customer')->whereNumber('user');
     });
@@ -1044,6 +1046,8 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
         Route::get('conversations', [\App\Http\Controllers\Api\AssistantController::class, 'index']);
         Route::get('conversations/{conversation}', [\App\Http\Controllers\Api\AssistantController::class, 'show'])->whereNumber('conversation');
         Route::delete('conversations/{conversation}', [\App\Http\Controllers\Api\AssistantController::class, 'destroy'])->whereNumber('conversation');
+        Route::patch('conversations/{conversation}/messages/{message}/actions/{block}', [\App\Http\Controllers\Api\AssistantController::class, 'action'])
+            ->whereNumber(['conversation', 'message', 'block']);
         Route::post('messages', [\App\Http\Controllers\Api\AssistantController::class, 'send'])
             ->middleware('throttle:20,1,assistant');
     });

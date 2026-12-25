@@ -85,7 +85,7 @@ class LeadFollowupController extends Controller
             'zoom_meeting_id' => $zoomData['zoom_meeting_id'],
             'zoom_start_url' => $zoomData['zoom_start_url'],
             'zoom_password' => $zoomData['zoom_password'],
-            'meeting_duration' => $request->followup_type === 'meeting' ? $duration : null,
+            'meeting_duration' => $duration, // NOT NULL in the table, meeting or not
             'agenda' => $request->agenda,
             'meeting_platform' => $platform,
             'description' => $request->description,

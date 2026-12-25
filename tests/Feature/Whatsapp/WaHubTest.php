@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Whatsapp;
 
+use App\Models\Customer;
 use App\Models\Lead;
 use App\Models\User;
 use App\Models\WaCampaign;
@@ -115,9 +116,11 @@ class WaHubTest extends TestCase
      *
      * @return array{messages: list<array<string, mixed>>}
      */
-    private function inbound(string $phone, string $body, string $id, ?string $pushName = null): array
+    private function inbound(string $phone, string $body, string $id, ?string $pushName = null, ?User $owner = null): array
     {
         return [
+            // Which person's WhatsApp the message arrived on.
+            'session_key' => 'user_'.($owner ?? $this->rep)->id,
             'messages' => [[
                 'id' => $id,
                 'remote_jid' => $phone.'@s.whatsapp.net',
@@ -131,15 +134,23 @@ class WaHubTest extends TestCase
     }
 
     /**
-     * Drive one inbound message through the real webhook.
+     * Drive one inbound message through the real webhook, onto `$owner`'s
+     * WhatsApp. The number is saved as a lead first when nobody has it yet,
+     * because the hub ignores numbers that are neither a lead nor a customer.
      *
      * @return object{contact: WaContact, conversation: WaConversation, message: WaMessage}
      */
-    private function receive(string $phone, string $body, ?string $pushName = null): object
+    private function receive(string $phone, string $body, ?string $pushName = null, ?User $owner = null): object
     {
+        $owner ??= $this->rep;
+
+        if (! Lead::query()->where('phone', $phone)->exists() && ! Customer::query()->where('phone', $phone)->exists()) {
+            $this->lead('Lead '.$phone, $phone, $owner);
+        }
+
         $id = 'IN'.strtoupper(substr(md5($phone.$body.microtime()), 0, 12));
 
-        $this->webhook('messages.upsert', $this->inbound($phone, $body, $id, $pushName))->assertStatus(204);
+        $this->webhook('messages.upsert', $this->inbound($phone, $body, $id, $pushName, $owner))->assertStatus(204);
 
         $conversation = WaConversation::query()->where('phone', ltrim($phone, '+'))->firstOrFail();
 
@@ -155,30 +166,13 @@ class WaHubTest extends TestCase
     public function test_inbox_lists_only_chats_the_caller_may_work(): void
     {
         $mine = $this->receive('919800000001', 'Hi, I want a quote')->conversation;
-        $theirs = $this->receive('919800000002', 'Nobody has answered me')->conversation;
+        $theirs = $this->receive('919800000002', 'Nobody has answered me', owner: $this->otherRep)->conversation;
 
-        // Assigned to Ravi, and the other rep's lead — neither should surface for Anil.
-        app(WaConversationService::class)->linkLead(
-            $mine,
-            $this->lead('Ravi Lead', '919800000001', $this->rep)
-        );
-        $mine->forceFill(['assignee_id' => $this->rep->id])->save();
-
-        Sanctum::actingAs($this->otherRep);
-        $ids = $this->getJson('/api/wa/conversations')->assertOk()->json('data.conversations.*.id');
-
-        $this->assertNotContains($mine->id, $ids);
-        // Unassigned is the shared queue: an employee may see it precisely because
-        // nobody owns it yet.
-        $this->assertContains($theirs->id, $ids);
-
-        Sanctum::actingAs($this->rep);
-        $this->assertContains($mine->id, $this->getJson('/api/wa/conversations')->assertOk()->json('data.conversations.*.id'));
-
-        Sanctum::actingAs($this->manager);
-        $both = $this->getJson('/api/wa/conversations')->assertOk()->json('data.conversations.*.id');
-        $this->assertContains($mine->id, $both);
-        $this->assertContains($theirs->id, $both);
+        // Everyone works their own WhatsApp account, managers included.
+        foreach ([[$this->rep, [$mine->id]], [$this->otherRep, [$theirs->id]], [$this->manager, []]] as [$user, $expected]) {
+            Sanctum::actingAs($user);
+            $this->assertSame($expected, $this->getJson('/api/wa/conversations')->assertOk()->json('data.conversations.*.id'));
+        }
     }
 
     public function test_a_hidden_thread_cannot_be_opened_by_url(): void
@@ -277,8 +271,8 @@ class WaHubTest extends TestCase
     public function test_a_message_from_another_thread_cannot_be_retried_through_this_one(): void
     {
         Queue::fake();
-        $a = $this->receive('919800000008', 'Thread A')->conversation;
-        $b = $this->receive('919800000009', 'Thread B')->conversation;
+        $a = $this->receive('919800000008', 'Thread A', owner: $this->manager)->conversation;
+        $b = $this->receive('919800000009', 'Thread B', owner: $this->manager)->conversation;
 
         Sanctum::actingAs($this->manager);
         $id = $this->postJson('/api/wa/conversations/'.$a->id.'/messages', ['body' => 'Mine.'])->json('data.message.id');
@@ -311,7 +305,7 @@ class WaHubTest extends TestCase
     public function test_assigning_a_chat_notifies_the_new_owner(): void
     {
         NotificationFacade::fake();
-        $thread = $this->receive('919800000011', 'Who handles this?')->conversation;
+        $thread = $this->receive('919800000011', 'Who handles this?', owner: $this->manager)->conversation;
 
         Sanctum::actingAs($this->manager);
         $this->patchJson('/api/wa/conversations/'.$thread->id, ['assignee_id' => $this->rep->id])->assertOk();
@@ -319,7 +313,7 @@ class WaHubTest extends TestCase
         NotificationFacade::assertSentTo(
             $this->rep,
             WaHubNotification::class,
-            fn (WaHubNotification $notification) => $notification->toArray($this->rep)['type'] === WaHubNotification::CHAT_ASSIGNED
+            fn (WaHubNotification $notification) => $notification->toArray($this->rep)['type'] === WaHubNotification::CHAT_REASSIGNED
         );
 
         $this->assertSame($this->rep->id, $thread->fresh()->assignee_id);
@@ -383,14 +377,16 @@ class WaHubTest extends TestCase
 
     public function test_shortcut_palette_lists_only_active_snippets_with_a_shortcut(): void
     {
-        WaTemplate::create(['name' => 'Intro', 'body' => 'Hi {{name}}', 'shortcut' => 'intro', 'is_active' => true, 'created_by' => $this->manager->id]);
-        WaTemplate::create(['name' => 'Pricing', 'body' => 'Our pricing', 'shortcut' => 'pricing', 'is_active' => false, 'created_by' => $this->manager->id]);
+        WaTemplate::create(['name' => 'Intro', 'body' => 'Hi {{name}}', 'shortcut' => 'hello', 'is_active' => true, 'created_by' => $this->manager->id]);
+        WaTemplate::create(['name' => 'Pricing', 'body' => 'Our pricing', 'shortcut' => 'oldprice', 'is_active' => false, 'created_by' => $this->manager->id]);
         WaTemplate::create(['name' => 'No shortcut', 'body' => 'Plain', 'is_active' => true, 'created_by' => $this->manager->id]);
 
         Sanctum::actingAs($this->rep);
         $shortcuts = $this->getJson('/api/wa/quick-replies')->assertOk()->json('data.*.shortcut');
 
-        $this->assertSame(['intro'], $shortcuts);
+        $this->assertContains('hello', $shortcuts);
+        $this->assertNotContains('oldprice', $shortcuts);
+        $this->assertNotContains(null, $shortcuts);
     }
 
     public function test_preview_reports_the_fields_a_lead_cannot_fill(): void
@@ -434,19 +430,20 @@ class WaHubTest extends TestCase
 
     public function test_two_snippets_cannot_share_one_shortcut(): void
     {
-        WaTemplate::create(['name' => 'A', 'body' => 'First', 'shortcut' => 'followup', 'is_active' => true, 'created_by' => $this->manager->id]);
+        WaTemplate::create(['name' => 'A', 'body' => 'First', 'shortcut' => 'callback', 'is_active' => true, 'created_by' => $this->manager->id]);
 
         Sanctum::actingAs($this->manager);
-        $this->postJson('/api/wa/templates', ['name' => 'B', 'body' => 'Second', 'shortcut' => '/followup'])
+        $this->postJson('/api/wa/templates', ['name' => 'B', 'body' => 'Second', 'shortcut' => '/callback'])
             ->assertStatus(422);
 
-        $this->assertSame(1, WaTemplate::query()->where('shortcut', 'followup')->count());
+        $this->assertSame(1, WaTemplate::query()->where('shortcut', 'callback')->count());
     }
 
     // ---- follow-ups --------------------------------------------------------
 
     public function test_followup_needs_a_linked_lead_instead_of_inventing_one(): void
     {
+        Customer::factory()->create(['phone' => '919800000022']);
         $thread = $this->receive('919800000022', 'Call me tomorrow')->conversation;
 
         Sanctum::actingAs($this->rep);
@@ -457,7 +454,7 @@ class WaHubTest extends TestCase
             'message' => 'Link this chat to a lead first — a follow-up has to sit on a person, not on a phone number.',
         ]);
 
-        $this->assertSame(0, $thread->lead_id === null ? 0 : 1);
+        $this->assertNull($thread->lead_id);
         $this->assertSame(0, Lead::query()->where('phone', '919800000022')->count());
     }
 
@@ -614,8 +611,8 @@ class WaHubTest extends TestCase
     {
         Queue::fake();
 
-        $two = $this->receive('919800000040', 'First chat');
-        $this->receive('919800000041', 'Second chat');
+        $two = $this->receive('919800000040', 'First chat', owner: $this->manager);
+        $this->receive('919800000041', 'Second chat', owner: $this->manager);
 
         // Answer one of the two, so responsiveness is measured over a real subset.
         Sanctum::actingAs($this->manager);
@@ -633,7 +630,7 @@ class WaHubTest extends TestCase
         $this->assertSame(1, $data['responsiveness']['chats_answered']);
         $this->assertSame(2, $data['responsiveness']['chats_started']);
         $this->assertSame(50, $data['responsiveness']['answer_rate']);
-        $this->assertSame(1, $data['threads']['unassigned']);
+        $this->assertSame(0, $data['threads']['unassigned']);
         $this->assertCount(7, $data['trend']);
         $this->assertSame(2, collect($data['trend'])->sum('inbound'));
         $this->assertSame(1, collect($data['trend'])->sum('outbound'));
@@ -642,8 +639,8 @@ class WaHubTest extends TestCase
     public function test_dashboard_employee_filter_narrows_to_that_person(): void
     {
         Queue::fake();
-        $a = $this->receive('919800000042', 'Ravi handles this')->conversation;
-        $b = $this->receive('919800000043', 'Anil handles this')->conversation;
+        $a = $this->receive('919800000042', 'Ravi handles this', owner: $this->manager)->conversation;
+        $b = $this->receive('919800000043', 'Anil handles this', owner: $this->manager)->conversation;
         $a->forceFill(['assignee_id' => $this->rep->id])->save();
         $b->forceFill(['assignee_id' => $this->otherRep->id])->save();
 
@@ -658,7 +655,7 @@ class WaHubTest extends TestCase
         Queue::fake();
         $mine = $this->receive('919800000044', 'Mine')->conversation;
         $mine->forceFill(['assignee_id' => $this->rep->id])->save();
-        $hidden = $this->receive('919800000045', 'Not his')->conversation;
+        $hidden = $this->receive('919800000045', 'Not his', owner: $this->otherRep)->conversation;
         $hidden->forceFill(['assignee_id' => $this->otherRep->id])->save();
 
         Sanctum::actingAs($this->rep);
@@ -720,16 +717,19 @@ class WaHubTest extends TestCase
         }
     }
 
-    public function test_notifications_are_recorded_for_an_unknown_contact(): void
+    public function test_numbers_that_are_not_a_lead_or_customer_are_ignored(): void
     {
         NotificationFacade::fake();
-        $this->receive('919800000060', 'Who is this?', 'Stranger');
 
-        NotificationFacade::assertSentTo(
-            $this->manager,
-            WaHubNotification::class,
-            fn (WaHubNotification $notification) => $notification->toArray($this->manager)['type'] === WaHubNotification::UNKNOWN_CONTACT
-        );
+        // Incoming, then typed on the phone: a personal chat in both directions.
+        $this->webhook('messages.upsert', $this->inbound('919800000060', 'Dinner tonight?', 'PERSONAL1'))->assertStatus(204);
+        $outgoing = $this->inbound('919800000060', 'Yes, at eight', 'PERSONAL2');
+        $outgoing['messages'][0]['from_me'] = true;
+        $this->webhook('messages.upsert', $outgoing)->assertStatus(204);
+
+        $this->assertSame(0, WaConversation::query()->count());
+        $this->assertSame(0, WaMessage::query()->count());
+        NotificationFacade::assertNothingSent();
     }
 
     // ---- history import ----------------------------------------------------
@@ -748,6 +748,7 @@ class WaHubTest extends TestCase
             'body' => 'Hello from last week',
             'status' => WaMessage::STATUS_SENT,
             'sent_at' => now()->subDays(5),
+            'sent_by' => $this->rep->id,
         ]);
 
         $reply = WaMessage::query()->create([
@@ -772,7 +773,7 @@ class WaHubTest extends TestCase
         $this->assertTrue(WaContact::query()->where('phone', '919811111111')->exists());
 
         // The inbox the sales team sees must now list it.
-        Sanctum::actingAs($this->manager);
+        Sanctum::actingAs($this->rep);
         $listed = array_column($this->getJson('/api/wa/conversations')->assertOk()->json('data.conversations'), 'id');
         $this->assertContains($conversation->id, $listed);
 

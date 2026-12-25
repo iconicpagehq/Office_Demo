@@ -182,8 +182,8 @@ class OnboardingController extends Controller
             'contact_person' => ['nullable', 'string', 'max:150'],
             'business_email' => ['nullable', 'email', 'max:255'],
             'whatsapp_number' => ['nullable', 'string', 'max:30'],
-            'instagram' => ['nullable', 'string', 'max:255'],
-            'facebook' => ['nullable', 'string', 'max:255'],
+            'instagram' => ['required', 'string', 'max:255'],
+            'facebook' => ['required', 'string', 'max:255'],
             'linkedin' => ['nullable', 'string', 'max:255'],
             'youtube' => ['nullable', 'string', 'max:255'],
             'description' => ['required', 'string', 'max:2000'],
@@ -296,7 +296,8 @@ class OnboardingController extends Controller
 
         if ($markComplete && $profile->completed_at === null) {
             $profile->completed_at = now();
-            $profile->current_step = 4;
+            $profile->cooldown_until = now()->addDays(7);
+            $profile->current_step = 6;
         }
 
         $profile->save();
@@ -312,7 +313,7 @@ class OnboardingController extends Controller
         $services = array_keys(config('client_onboarding.services'));
 
         $validated = $request->validate([
-            'current_step' => ['nullable', 'integer', 'min:0', 'max:4'],
+            'current_step' => ['nullable', 'integer', 'min:0', 'max:6'],
             'name' => ['nullable', 'string', 'max:150'],
             'phone' => ['nullable', 'string', 'max:30'],
             'designation' => ['nullable', 'string', 'max:100'],

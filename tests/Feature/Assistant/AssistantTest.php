@@ -219,6 +219,77 @@ class AssistantTest extends RbacTestCase
         $this->assertArrayHasKey('employees', $this->tool('get_attendance', ['month' => '2026-12'])->model);
     }
 
+    public function test_leads_are_filtered_by_status_and_contact_details_stay_out(): void
+    {
+        foreach (['contacted' => 'Asha Traders', 'new' => 'Fresh Lead'] as $status => $name) {
+            \App\Models\Lead::create(['name' => $name, 'status' => $status, 'created_by' => $this->admin()->id, 'phone' => '9876543210', 'email' => 'x@example.com']);
+        }
+
+        $result = $this->tool('get_leads', ['status' => ['contacted']]);
+
+        $this->assertSame(1, $result->model['total_count']);
+        $this->assertSame('Called', $result->model['leads'][0]['status']);
+        $this->assertStringNotContainsString('9876543210', json_encode([$result->model, $result->blocks]));
+        $this->assertStringNotContainsString('x@example.com', json_encode([$result->model, $result->blocks]));
+    }
+
+    public function test_a_lead_change_is_only_proposed_and_a_card_is_claimed_once(): void
+    {
+        $admin = $this->admin();
+        $lead = \App\Models\Lead::create(['name' => 'Asha Traders', 'status' => 'new', 'email' => 'asha@example.com', 'created_by' => $admin->id]);
+
+        $result = $this->tool('change_lead', ['action' => 'status', 'lead_id' => $lead->id, 'status' => 'contacted']);
+
+        $this->assertFalse($result->model['saved']);
+        $this->assertSame('new', $lead->fresh()->status);
+        $this->assertSame(['status' => 'contacted'], $result->blocks[0]['request']['body']);
+
+        $conversation = AssistantConversation::create(['user_id' => $admin->id, 'title' => 'Leads']);
+        $message = $conversation->messages()->create(['role' => 'assistant', 'text' => 'Please confirm.', 'blocks' => $result->blocks]);
+        $url = "/api/admin/assistant/conversations/{$conversation->id}/messages/{$message->id}/actions/0";
+        $this->actingAs($admin, 'sanctum');
+
+        $this->patchJson($url, ['state' => 'done'])->assertStatus(409);
+        $this->patchJson($url, ['state' => 'saving'])->assertOk();
+        $this->patchJson($url, ['state' => 'saving'])->assertStatus(409);
+
+        // The call the Confirm button makes next.
+        $request = $result->blocks[0]['request'];
+        $this->patchJson('/api'.$request['url'], $request['body'])->assertOk();
+        $this->assertSame('contacted', $lead->fresh()->status);
+
+        $this->patchJson($url, ['state' => 'done'])->assertOk();
+        $this->assertSame('done', $message->fresh()->blocks[0]['state']);
+    }
+
+    public function test_every_prepared_lead_change_is_accepted_by_the_leads_api(): void
+    {
+        $admin = $this->admin();
+        $rahul = User::factory()->create(['name' => 'Rahul Sharma', 'is_active' => true, 'designation' => 'Sales Manager', 'department' => 'sales']);
+        $staff = User::factory()->create(['name' => 'Priya Nair', 'is_active' => true]);
+        $lead = \App\Models\Lead::create(['name' => 'Asha Traders', 'status' => 'new', 'email' => 'asha@example.com', 'created_by' => $admin->id]);
+        $this->actingAs($admin, 'sanctum');
+
+        $refused = $this->tool('change_lead', ['action' => 'reassign', 'lead_id' => $lead->id, 'employee_id' => $staff->id]);
+        $this->assertArrayHasKey('error', $refused->model);
+        $this->assertSame([], $refused->blocks);
+
+        foreach ([
+            ['action' => 'note', 'lead_id' => $lead->id, 'note' => 'Wants a quote'],
+            ['action' => 'followup', 'lead_id' => $lead->id, 'followup_date' => Carbon::tomorrow()->format('Y-m-d').' 11:00', 'followup_type' => 'call'],
+            ['action' => 'create', 'name' => 'New Person', 'email' => 'new@example.com'],
+            ['action' => 'reassign', 'lead_id' => $lead->id, 'employee_id' => $rahul->id],
+        ] as $args) {
+            $request = $this->tool('change_lead', $args)->blocks[0]['request'];
+            $response = $this->json($request['method'], '/api'.$request['url'], $request['body']); $this->assertTrue($response->isSuccessful(), $args['action'].' '.$response->getContent());
+        }
+
+        $this->assertDatabaseHas('lead_notes', ['lead_id' => $lead->id, 'note' => 'Wants a quote']);
+        $this->assertDatabaseHas('lead_followups', ['lead_id' => $lead->id, 'followup_type' => 'call']);
+        $this->assertDatabaseHas('leads', ['name' => 'New Person']);
+        $this->assertSame($rahul->id, $lead->fresh()->assigned_to);
+    }
+
     public function test_project_progress(): void
     {
         $admin = $this->admin();

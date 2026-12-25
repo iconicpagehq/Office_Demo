@@ -21,14 +21,15 @@ class GetEmployeeStatus extends Tool
 
     protected function description(): string
     {
-        return 'What one employee is working on: tasks marked in progress or rework, task counts, overdue, rework count, last work log, today\'s attendance and monthly performance. There is no live activity timer.';
+        return 'What one employee is working on: tasks marked in progress or rework, overdue count and last work log. Set view to overview only when the question asks for a summary, task counts, today\'s attendance, rework count or monthly performance. There is no live activity timer.';
     }
 
     protected function properties(): array
     {
         return [
             'employee_id' => ['type' => 'integer'],
-            'month' => ['type' => 'string', 'description' => 'YYYY-MM for performance, default current month'],
+            'view' => ['type' => 'string', 'enum' => ['current_work', 'overview'], 'description' => 'default current_work'],
+            'month' => ['type' => 'string', 'description' => 'YYYY-MM for performance in overview, default current month'],
         ];
     }
 
@@ -39,7 +40,7 @@ class GetEmployeeStatus extends Tool
 
     public function rules(): array
     {
-        return ['employee_id' => ['required', 'integer'], 'month' => ['date_format:Y-m']];
+        return ['employee_id' => ['required', 'integer'], 'view' => ['in:current_work,overview'], 'month' => ['date_format:Y-m']];
     }
 
     public function run(array $args, User $user): ToolResult
@@ -68,6 +69,35 @@ class GetEmployeeStatus extends Tool
             ->orderByDesc('worked_date')->orderByDesc('id')->first();
         $lastLog = $log ? ['date' => $log->worked_date?->toDateString(), 'task' => $log->task?->title, 'status_after' => $log->status_after] : null;
 
+        $tasks = $current->map(fn (Task $task) => [
+            'id' => $task->id,
+            'title' => $task->title,
+            'status' => Task::STATUSES[$task->status] ?? $task->status,
+            'due_date' => $task->due_date?->toDateString(),
+            'progress' => (int) $task->progress,
+            'is_overdue' => $task->isOverdue(),
+            '_href' => '/tasks/'.$task->id,
+        ])->all();
+
+        $table = $tasks === [] ? [] : [self::table('Marked in progress', [
+            self::column('title', 'Task'),
+            self::column('status', 'Status'),
+            self::column('due_date', 'Due', 'date'),
+            self::column('progress', 'Progress', 'progress'),
+        ], $tasks)];
+
+        $work = [
+            'name' => $employee->name,
+            'marked_in_progress' => array_map(fn (array $t) => collect($t)->except(['id', '_href'])->all(), $tasks),
+            'overdue' => $overdue,
+            'last_work_log' => $lastLog,
+        ];
+
+        // A plain "what are they working on" gets the tasks alone, not the whole profile.
+        if (($args['view'] ?? 'current_work') === 'current_work') {
+            return new ToolResult($work, $table, count($tasks));
+        }
+
         $attendance = Attendance::where('user_id', $employee->id)->whereDate('date', $today)->first();
         $leave = LeaveRequest::where('user_id', $employee->id)->where('status', 'approved')
             ->whereDate('start_date', '<=', $today)->whereDate('end_date', '>=', $today)->first();
@@ -75,15 +105,6 @@ class GetEmployeeStatus extends Tool
 
         $month = isset($args['month']) ? Carbon::createFromFormat('!Y-m', $args['month']) : Carbon::today();
         $performance = app(ManagerPerformanceService::class)->getIndividualUserReport($employee, $month->year, $month->month)['summary'];
-
-        $tasks = $current->map(fn (Task $task) => [
-            'id' => $task->id,
-            'title' => $task->title,
-            'status' => Task::STATUSES[$task->status] ?? $task->status,
-            'due_date' => $task->due_date?->toDateString(),
-            'progress' => (int) $task->progress,
-            '_href' => '/tasks/'.$task->id,
-        ])->all();
 
         $blocks = [[
             'type' => 'record_card',
@@ -98,27 +119,14 @@ class GetEmployeeStatus extends Tool
             ],
         ]];
 
-        if ($tasks !== []) {
-            $blocks[] = self::table('Marked in progress', [
-                self::column('title', 'Task'),
-                self::column('status', 'Status'),
-                self::column('due_date', 'Due', 'date'),
-                self::column('progress', 'Progress', 'progress'),
-            ], $tasks);
-        }
-
-        return new ToolResult([
-            'name' => $employee->name,
+        return new ToolResult($work + [
             'department' => $employee->department,
             'today' => $state,
-            'marked_in_progress' => array_map(fn (array $t) => collect($t)->except('_href')->all(), $tasks),
             'assigned_total' => $assigned->count(),
             'counts_by_status' => $counts,
-            'overdue' => $overdue,
             'rework_count_total' => (int) $assigned->sum('rework_count'),
-            'last_work_log' => $lastLog,
             'performance_month' => $month->format('Y-m'),
             'performance' => $performance,
-        ], $blocks, count($tasks));
+        ], array_merge($blocks, $table), count($tasks));
     }
 }

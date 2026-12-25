@@ -65,7 +65,7 @@ class AssistantController extends BaseApiController
 
         $history = $conversation
             ? $conversation->messages()->reorder('id', 'desc')->limit((int) config('assistant.history_messages'))
-                ->get(['role', 'text'])->reverse()->values()->map(fn ($m) => ['role' => $m->role, 'text' => $m->text])->all()
+                ->get(['role', 'text', 'blocks'])->reverse()->values()->map(fn ($m) => ['role' => $m->role, 'text' => $m->text.$this->outcomes($m->blocks)])->all()
             : [];
 
         // Several Gemini calls can outlast PHP's default limit.
@@ -106,6 +106,46 @@ class AssistantController extends BaseApiController
             'title' => $conversation->title,
             'message' => $message->only(['id', 'role', 'text', 'blocks', 'created_at']),
         ], 'Answered.');
+    }
+
+    /**
+     * Records what happened to a proposed change. `saving` claims the card, so
+     * one change cannot be saved twice from two clicks or two tabs.
+     */
+    public function action(Request $request, int $conversation, int $message, int $block)
+    {
+        $state = $request->validate(['state' => ['required', 'in:saving,done,failed,cancelled']])['state'];
+        $conversation = $this->owned($request, $conversation);
+
+        return DB::transaction(function () use ($conversation, $message, $block, $state) {
+            $row = $conversation->messages()->lockForUpdate()->findOrFail($message);
+            $blocks = $row->blocks ?? [];
+            abort_unless(($blocks[$block]['type'] ?? null) === 'confirm', 404);
+
+            $from = $blocks[$block]['state'];
+            $allowed = match ($state) {
+                'saving', 'cancelled' => in_array($from, ['pending', 'failed'], true),
+                default => $from === 'saving',
+            };
+            abort_unless($allowed, 409, 'This change was already handled.');
+            abort_if($state === 'saving' && $row->created_at->lt(now()->subHour()), 409, 'This card is more than an hour old. Please ask again.');
+
+            $blocks[$block]['state'] = $state;
+            $row->update(['blocks' => $blocks]);
+
+            return $this->sendResponse(['state' => $state], 'Noted.');
+        });
+    }
+
+    /**
+     * Tells the model, on later turns, what became of its proposals.
+     */
+    private function outcomes(?array $blocks): string
+    {
+        $notes = ['pending' => 'not confirmed yet', 'saving' => 'outcome unknown', 'done' => 'confirmed and saved', 'failed' => 'saving failed', 'cancelled' => 'cancelled'];
+
+        return collect($blocks)->where('type', 'confirm')
+            ->map(fn (array $b) => " [{$b['title']}: {$notes[$b['state']]}]")->implode('');
     }
 
     /**

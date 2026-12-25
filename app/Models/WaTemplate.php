@@ -24,6 +24,7 @@ class WaTemplate extends Model
         'support' => 'Support',
         'follow-up' => 'Follow-up',
         'payment' => 'Payment',
+        'invoice' => 'Invoice',
         'general' => 'General',
     ];
 
@@ -38,6 +39,10 @@ class WaTemplate extends Model
         'phone' => 'Phone number',
         'employee_name' => 'Assigned employee',
         'lead_status' => 'Lead status',
+        'invoice_number' => 'Invoice number',
+        'amount' => 'Invoice amount',
+        'due_date' => 'Due date',
+        'brand' => 'Brand name',
     ];
 
     protected $fillable = [

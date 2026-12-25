@@ -125,7 +125,7 @@ class ClientReportingController extends Controller
         $this->authorizePermission('client_reporting.manage');
 
         $portalUsers = $customer->portalUsers()
-            ->with('roles')
+            ->with(['roles', 'clientProfile'])
             ->orderBy('users.name')
             ->get();
 
@@ -164,7 +164,14 @@ class ClientReportingController extends Controller
                     'brands' => $customer->brands_list,
                     'designated_person' => $customer->designated_person,
                 ],
-                'portal_users' => $portalUsers->map(fn (User $user) => $this->adminUserSummary($user))->values(),
+                'portal_users' => $portalUsers->map(function (User $user) {
+                    $summary = $this->adminUserSummary($user);
+                    $profile = $user->clientProfile;
+                    $summary['onboarding_complete'] = $profile?->isComplete() ?? false;
+                    $summary['portal_cooldown'] = $profile?->isInCooldown() ?? false;
+                    $summary['cooldown_until'] = $profile?->cooldownEndsAt()?->toIso8601String();
+                    return $summary;
+                })->values(),
                 'attachable_users' => $attachableUsers,
                 'unlinked_projects' => $unlinkedProjects->map(fn (Project $project) => [
                     'id' => $project->id,
@@ -279,5 +286,53 @@ class ClientReportingController extends Controller
         }
 
         return back()->with('success', $message);
+    }
+
+    public function updateCooldown(Request $request, Customer $customer, User $user)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        if (! $customer->portalUsers()->whereKey($user->getKey())->exists()) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'days' => ['required', 'integer', 'min:0', 'max:90'],
+        ]);
+
+        $days = (int) $validated['days'];
+        $profile = $user->clientProfile;
+
+        if (! $profile || ! $profile->isComplete()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This user has not completed onboarding yet.',
+            ], 422);
+        }
+
+        if ($days === 0) {
+            $profile->forceFill([
+                'portal_approved_at' => now(),
+                'portal_approved_by' => $request->user()?->id,
+                'cooldown_until' => null,
+            ])->save();
+            $message = "Portal unlocked for {$user->name}.";
+        } else {
+            $profile->forceFill([
+                'portal_approved_at' => null,
+                'portal_approved_by' => null,
+                'cooldown_until' => now()->addDays($days),
+            ])->save();
+            $message = "Portal cooldown set to {$days} day(s) for {$user->name}.";
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'data' => [
+                'portal_cooldown' => $profile->isInCooldown(),
+                'cooldown_until' => $profile->cooldownEndsAt()?->toIso8601String(),
+            ],
+        ]);
     }
 }

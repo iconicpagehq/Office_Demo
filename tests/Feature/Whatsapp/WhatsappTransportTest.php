@@ -450,7 +450,7 @@ class WhatsappTransportTest extends TestCase
 
     // ---- permission gates -------------------------------------------------------
 
-    public function test_sales_roles_can_send_but_only_admin_can_pair(): void
+    public function test_sales_roles_pair_their_own_whatsapp(): void
     {
         Http::fake([
             'gateway.test/*' => Http::response(['state' => 'connected', 'phone' => '919812345678',
@@ -463,8 +463,9 @@ class WhatsappTransportTest extends TestCase
 
         Sanctum::actingAs($rep);
         $this->getJson('/api/wa/status')->assertOk()->assertJsonPath('data.connected', true);
-        $this->getJson('/api/wa/qr')->assertForbidden();
-        $this->postJson('/api/wa/logout')->assertForbidden();
+        // Each person links their own WhatsApp account, so pairing is not admin-only.
+        $this->assertNotSame(403, $this->getJson('/api/wa/qr')->getStatusCode());
+        $this->assertNotSame(403, $this->postJson('/api/wa/logout')->getStatusCode());
     }
 
     public function test_users_without_whatsapp_permission_cannot_reach_the_api(): void
@@ -492,11 +493,12 @@ class WhatsappTransportTest extends TestCase
     public function test_conversation_endpoint_returns_thread_oldest_first(): void
     {
         $lead = Lead::factory()->create();
-        WaMessage::create(['lead_id' => $lead->id, 'direction' => 'out', 'phone' => '919876543210', 'body' => 'first', 'status' => 'sent']);
+        $admin = User::where('email', RolePermissionSeeder::ADMIN_EMAILS[0])->firstOrFail();
+        WaMessage::create(['lead_id' => $lead->id, 'direction' => 'out', 'phone' => '919876543210', 'body' => 'first', 'status' => 'sent', 'sent_by' => $admin->id]);
         WaMessage::create([
             'lead_id' => $lead->id, 'direction' => 'out', 'phone' => '919876543210', 'body' => 'screenshot of the quote',
             'status' => 'received', 'media_path' => 'wa/1/x.png', 'media_name' => 'shot.png',
-            'media_mime' => 'image/png', 'media_size' => 2048,
+            'media_mime' => 'image/png', 'media_size' => 2048, 'sent_by' => $admin->id,
         ]);
 
         Sanctum::actingAs(User::where('email', RolePermissionSeeder::ADMIN_EMAILS[0])->firstOrFail());

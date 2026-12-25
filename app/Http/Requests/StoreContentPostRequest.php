@@ -16,7 +16,8 @@ class StoreContentPostRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'brand_id'          => 'required|exists:brands,id',
+            'brand_id'          => 'required_without:project_id|nullable|exists:brands,id',
+            'project_id'        => 'nullable|exists:projects,id',
             'client_id'         => 'nullable|exists:customers,id',
             'title'             => 'required|string|max:200',
             'post_type'         => ['required', 'string', Rule::in(array_keys(ContentPost::POST_TYPES))],
@@ -48,6 +49,7 @@ class StoreContentPostRequest extends FormRequest
             if ($this->boolean('client_visible')) {
                 if ($this->user()->can('client_reporting.manage')) {
                     $customerId = \App\Models\Brand::query()->whereKey($this->input('brand_id'))->value('customer_id')
+                        ?: \App\Models\Project::query()->whereKey($this->input('project_id'))->value('customer_id')
                         ?: $this->input('client_id');
                     if (! $customerId) {
                         $validator->errors()->add('client_visible', 'Select a brand or customer before sharing this post in the client portal.');

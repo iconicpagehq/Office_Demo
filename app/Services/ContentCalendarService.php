@@ -8,6 +8,7 @@ use App\Models\ContentApproval;
 use App\Models\ContentMedia;
 use App\Models\ContentPlatformSchedule;
 use App\Models\ContentPost;
+use App\Models\Project;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Notifications\ContentApprovalDecisionNotification;
@@ -27,7 +28,9 @@ class ContentCalendarService
     public function createPost(array $data, User $actor, array $mediaFiles = [], array $platforms = []): ContentPost
     {
         return DB::transaction(function () use ($data, $actor, $mediaFiles, $platforms) {
-            $brand = Brand::findOrFail($data['brand_id']);
+            $brand = ! empty($data['brand_id'])
+                ? Brand::findOrFail($data['brand_id'])
+                : $this->resolveBrandFromProject((int) $data['project_id'], $actor);
 
             $scheduledAt = ! empty($data['scheduled_at']) ? Carbon::parse($data['scheduled_at']) : null;
             $status = $data['status'] ?? 'idea';
@@ -633,6 +636,38 @@ class ContentCalendarService
                 ->limit(5)
                 ->get(),
         ];
+    }
+
+    /**
+     * Find or create an active Brand matching a Project so content posts remain linked to a brand.
+     */
+    protected function resolveBrandFromProject(int $projectId, User $actor): Brand
+    {
+        $project = Project::findOrFail($projectId);
+        $name = trim((string) $project->title);
+
+        $existing = Brand::withTrashed()
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])
+            ->first();
+
+        if ($existing) {
+            if ($existing->trashed()) {
+                $existing->restore();
+            }
+            if (! $existing->is_active) {
+                $existing->update(['is_active' => true]);
+            }
+
+            return $existing;
+        }
+
+        return Brand::create([
+            'name'        => $name,
+            'customer_id' => $project->customer_id,
+            'color'       => $project->color ?: '#3b82f6',
+            'is_active'   => true,
+            'created_by'  => $actor->id,
+        ]);
     }
 }
 

@@ -66,6 +66,8 @@ trait ApiHelpers
             'is_hr' => $user->isHr(),
             'is_client' => $isClient,
             'onboarding_complete' => $isClient ? ($profile?->completed_at !== null) : true,
+            'portal_cooldown' => $isClient ? ($profile?->isInCooldown() ?? false) : false,
+            'cooldown_until' => $isClient ? $this->iso($profile?->cooldownEndsAt()) : null,
             'created_at' => $this->iso($user->created_at),
         ];
 
