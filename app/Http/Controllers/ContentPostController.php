@@ -193,7 +193,7 @@ class ContentPostController extends Controller
     public function store(StoreContentPostRequest $request)
     {
         $validated = $request->validated();
-        if (! $request->user()->can('client_reporting.manage')) {
+        if (! $request->user()->can('share', ContentPost::class)) {
             unset($validated['client_visible']);
         }
         $mediaFiles = $request->file('media', []);
@@ -301,7 +301,7 @@ class ContentPostController extends Controller
     public function update(UpdateContentPostRequest $request, ContentPost $post)
     {
         $validated = $request->validated();
-        if (! $request->user()->can('client_reporting.manage')) {
+        if (! $request->user()->can('share', ContentPost::class)) {
             unset($validated['client_visible']);
         }
 
@@ -538,8 +538,10 @@ class ContentPostController extends Controller
 
         $request->validate([
             'published_at'  => 'nullable|date',
-            'published_url' => 'nullable|url|max:255',
-            'live_url'      => 'nullable|url|max:255',
+            'published_url' => 'nullable|url:http,https|max:255',
+            'live_url'      => 'nullable|url:http,https|max:255',
+            'platform_urls'   => 'nullable|array',
+            'platform_urls.*' => 'nullable|url:http,https|max:255',
             'notes'         => 'nullable|string|max:1000',
         ]);
 
@@ -550,7 +552,8 @@ class ContentPostController extends Controller
             $request->user(),
             $request->input('published_at'),
             $publishedUrl,
-            $request->input('notes')
+            $request->input('notes'),
+            (array) $request->input('platform_urls', [])
         );
 
         if ($request->wantsJson()) {

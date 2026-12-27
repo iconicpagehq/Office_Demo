@@ -39,6 +39,13 @@ class ContentCalendarService
                 $status = 'planned';
             }
 
+            $approvalRequired = isset($data['approval_required']) ? (bool) $data['approval_required'] : true;
+            if (! $approvalRequired) {
+                $this->assertCanWaiveApproval($actor);
+            } elseif (in_array($status, ['approved', 'scheduled', 'published'], true)) {
+                throw ValidationException::withMessages(['status' => 'A new post needs approval before it can be approved, scheduled or published.']);
+            }
+
             $post = ContentPost::create([
                 'client_id'          => $brand->customer_id ?? ($data['client_id'] ?? null),
                 'brand_id'           => $brand->id,
@@ -53,7 +60,7 @@ class ContentCalendarService
                 'assigned_to'        => $data['assigned_to'] ?? null,
                 'reviewer_id'        => $data['reviewer_id'] ?? null,
                 'internal_notes'     => $data['internal_notes'] ?? null,
-                'approval_required'  => isset($data['approval_required']) ? (bool) $data['approval_required'] : true,
+                'approval_required'  => $approvalRequired,
                 'status'             => $status,
                 'client_visible'     => (bool) ($data['client_visible'] ?? false),
                 'created_by'         => $actor->id,
@@ -117,7 +124,15 @@ class ContentCalendarService
             $oldAssignedTo = $post->assigned_to;
             $oldClientVisible = (bool) $post->client_visible;
 
-            $scheduledAt = ! empty($data['scheduled_at']) ? Carbon::parse($data['scheduled_at']) : null;
+            // Absent means "leave it alone"; an explicit empty value clears it.
+            $scheduledAt = array_key_exists('scheduled_at', $data)
+                ? (! empty($data['scheduled_at']) ? Carbon::parse($data['scheduled_at']) : null)
+                : $post->scheduled_at;
+
+            if ($post->approval_required && isset($data['approval_required']) && ! $data['approval_required']) {
+                $this->assertCanWaiveApproval($actor);
+            }
+            $platformsBefore = $this->platformSignature($post);
 
             $post->update([
                 'title'             => isset($data['title']) ? trim($data['title']) : $post->title,
@@ -168,6 +183,10 @@ class ContentCalendarService
                 }
             }
 
+            if (isset($data['platforms']) && $platformsBefore !== $this->platformSignature($post)) {
+                ContentApprovalLock::withdraw($post);
+            }
+
             $this->logActivity($post, $actor, 'updated', null, null, null, 'Post content and details updated.');
 
             // Notify newly assigned employee if assignment changed
@@ -211,6 +230,8 @@ class ContentCalendarService
             'uploaded_by' => $actor->id,
         ]);
 
+        ContentApprovalLock::withdraw($post);
+
         $this->logActivity($post, $actor, 'media_uploaded', 'media', null, $media->file_name, "Uploaded media \"{$media->file_name}\".");
 
         return $media;
@@ -234,6 +255,7 @@ class ContentCalendarService
         }
 
         $media->delete();
+        ContentApprovalLock::withdraw($post);
 
         $this->logActivity($post, $actor, 'media_removed', 'media', $fileName, null, "Removed media \"{$fileName}\".");
     }
@@ -282,7 +304,11 @@ class ContentCalendarService
             $oldStatus = $post->status;
             $newStatus = $action === 'approved' ? 'approved' : 'changes_requested';
 
-            $post->update(['status' => $newStatus]);
+            if ($action === 'approved' && ContentApprovalLock::needsClient($post)) {
+                throw ValidationException::withMessages(['action' => 'This post is approved by the client. Send it in the month plan instead.']);
+            }
+
+            $post->update(['status' => $newStatus, 'approved_at' => $action === 'approved' ? now() : null]);
 
             ContentApproval::create([
                 'content_post_id' => $post->id,
@@ -360,36 +386,52 @@ class ContentCalendarService
     }
 
     /**
-     * Mark a post as published manually.
+     * Mark a post as published manually, or add live links to one already published.
+     *
+     * @param  array<int|string, ?string>  $platformUrls  live link per platform schedule id
      */
-    public function markPublished(ContentPost $post, User $actor, ?string $publishedAt = null, ?string $publishedUrl = null, ?string $notes = null): ContentPost
+    public function markPublished(ContentPost $post, User $actor, ?string $publishedAt = null, ?string $publishedUrl = null, ?string $notes = null, array $platformUrls = []): ContentPost
     {
-        $publishDate = ! empty($publishedAt) ? Carbon::parse($publishedAt) : now();
+        return DB::transaction(function () use ($post, $actor, $publishedAt, $publishedUrl, $notes, $platformUrls) {
+            $oldStatus = $post->status;
+            $publishDate = ! empty($publishedAt) ? Carbon::parse($publishedAt) : ($post->published_at ?? now());
+            $schedules = $post->platformSchedules()->get();
 
-        $post->update([
-            'status'           => 'published',
-            'published_at'     => $publishDate,
-            'published_url'    => $publishedUrl,
-            'published_by'     => $actor->id,
-            'publishing_notes' => $notes,
-            'is_missed'        => false,
-            'failure_reason'   => null,
-        ]);
+            // A single link belongs to one platform; never copy it across several.
+            $links = $schedules->mapWithKeys(fn (ContentPlatformSchedule $s) => [
+                $s->id => ($platformUrls[$s->id] ?? null)
+                    ?: ($schedules->count() === 1 ? $publishedUrl : null)
+                    ?: $s->published_url,
+            ]);
+            $mainUrl = $publishedUrl ?: $links->filter()->first() ?: $post->published_url;
 
-        $post->platformSchedules()->update([
-            'status'         => 'published',
-            'published_at'   => $publishDate,
-            'published_url'  => $publishedUrl,
-            'published_by'   => $actor->id,
-            'notes'          => $notes,
-            'is_missed'      => false,
-            'failure_reason' => null,
-        ]);
+            $post->update([
+                'status'           => 'published',
+                'published_at'     => $publishDate,
+                'published_url'    => $mainUrl,
+                'published_by'     => $actor->id,
+                'publishing_notes' => $notes ?? $post->publishing_notes,
+                'is_missed'        => false,
+                'failure_reason'   => null,
+            ]);
 
-        $desc = "Marked as published at {$publishDate->format('d M Y, h:i A')} by {$actor->name}." . ($publishedUrl ? " URL: {$publishedUrl}" : '');
-        $this->logActivity($post, $actor, 'published', 'status', 'scheduled', 'published', $desc);
+            foreach ($schedules as $schedule) {
+                $schedule->update([
+                    'status'         => 'published',
+                    'published_at'   => $publishDate,
+                    'published_url'  => $links[$schedule->id],
+                    'published_by'   => $actor->id,
+                    'notes'          => $notes ?? $schedule->notes,
+                    'is_missed'      => false,
+                    'failure_reason' => null,
+                ]);
+            }
 
-        return $post;
+            $desc = "Marked as published at {$publishDate->format('d M Y, h:i A')} by {$actor->name}." . ($mainUrl ? " URL: {$mainUrl}" : '');
+            $this->logActivity($post, $actor, 'published', 'status', $oldStatus, 'published', $desc);
+
+            return $post;
+        });
     }
 
     /**
@@ -433,6 +475,21 @@ class ContentCalendarService
         $this->logActivity($post, $actor, 'cancelled', 'status', $oldStatus, 'cancelled', "Post cancelled by {$actor->name}. Reason: " . ($reason ?: 'N/A'));
 
         return $post;
+    }
+
+    /** Skipping approval is a reviewer's call, or the lock means nothing. */
+    private function assertCanWaiveApproval(User $actor): void
+    {
+        if (! $actor->isAdmin() && ! $actor->can('content.review')) {
+            throw ValidationException::withMessages(['approval_required' => 'Only a manager can turn approval off for a post.']);
+        }
+    }
+
+    private function platformSignature(ContentPost $post): array
+    {
+        return $post->platformSchedules()->get()
+            ->map(fn ($s) => implode('|', [$s->platform, $s->custom_caption, $s->custom_hashtags]))
+            ->sort()->values()->all();
     }
 
     /**
@@ -640,6 +697,7 @@ class ContentCalendarService
 
     /**
      * Find or create an active Brand matching a Project so content posts remain linked to a brand.
+     * Matches only brands of the project's customer: two clients may share a name.
      */
     protected function resolveBrandFromProject(int $projectId, User $actor): Brand
     {
@@ -648,6 +706,7 @@ class ContentCalendarService
 
         $existing = Brand::withTrashed()
             ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])
+            ->where('customer_id', $project->customer_id)
             ->first();
 
         if ($existing) {

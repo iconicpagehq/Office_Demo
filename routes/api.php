@@ -561,6 +561,14 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
             ->middleware('permission:content.view');
         Route::get('calendar/feed', [\App\Http\Controllers\ContentCalendarController::class, 'feed'])
             ->middleware('permission:content.view');
+        Route::get('monthly-plans', [\App\Http\Controllers\ContentMonthlyPlanController::class, 'index'])
+            ->middleware('permission:content.view');
+        Route::get('monthly-plans/sheet', [\App\Http\Controllers\ContentMonthlyPlanController::class, 'sheet'])
+            ->middleware('permission:content.view');
+        Route::post('monthly-plans/sheet', [\App\Http\Controllers\ContentMonthlyPlanController::class, 'saveSheet'])
+            ->middleware('permission:content.view');
+        Route::post('monthly-plans/send', [\App\Http\Controllers\ContentMonthlyPlanController::class, 'send'])
+            ->middleware('permission:content.review');
         Route::get('queue', [\App\Http\Controllers\ContentCalendarController::class, 'queue'])
             ->middleware('permission:content.publish');
 

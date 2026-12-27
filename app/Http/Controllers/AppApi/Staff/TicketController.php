@@ -20,7 +20,7 @@ class TicketController extends BaseApiController
     {
         $user = $request->user();
         $query = InternalTicket::query()
-            ->with(['user:id,name,email,avatar', 'resolver:id,name'])
+            ->with(['user:id,name,email,avatar', 'resolvedBy:id,name'])
             ->latest('id');
 
         if (! $user->isAdmin()) {
@@ -79,7 +79,7 @@ class TicketController extends BaseApiController
         $user = $request->user();
         abort_unless($user->isAdmin() || (int) $ticket->user_id === (int) $user->id, 404);
 
-        $ticket->load(['user:id,name,email,avatar', 'resolver:id,name', 'messages.user:id,name,email,avatar']);
+        $ticket->load(['user:id,name,email,avatar', 'resolvedBy:id,name', 'messages.user:id,name,email,avatar']);
 
         return $this->sendResponse($this->ticketPayload($ticket, true), 'Ticket loaded.');
     }
@@ -125,7 +125,7 @@ class TicketController extends BaseApiController
             'resolved_at' => now(),
         ]);
 
-        return $this->sendResponse($this->ticketPayload($ticket->fresh(['user', 'resolver'])), 'Ticket resolved.');
+        return $this->sendResponse($this->ticketPayload($ticket->fresh(['user', 'resolvedBy'])), 'Ticket resolved.');
     }
 
     private function ticketPayload(InternalTicket $ticket, bool $detailed = false): array
@@ -139,7 +139,7 @@ class TicketController extends BaseApiController
             'priority' => $ticket->priority,
             'status' => $ticket->status,
             'user' => $this->userBrief($ticket->relationLoaded('user') ? $ticket->user : null),
-            'resolved_by' => $this->userBrief($ticket->relationLoaded('resolver') ? $ticket->resolver : null),
+            'resolved_by' => $this->userBrief($ticket->relationLoaded('resolvedBy') ? $ticket->resolvedBy : null),
             'resolved_at' => $this->iso($ticket->resolved_at),
             'created_at' => $this->iso($ticket->created_at),
             'updated_at' => $this->iso($ticket->updated_at),

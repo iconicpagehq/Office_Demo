@@ -71,6 +71,9 @@ trait SerializesContent
             'assignee' => $this->contentUser($post->assignee),
             'reviewer' => $this->contentUser($post->reviewer),
             'platforms' => $platforms,
+            'platform_schedules' => $post->relationLoaded('platformSchedules')
+                ? $post->platformSchedules->map(fn ($s) => ['id' => $s->id, 'platform' => $s->platform, 'published_url' => $s->published_url])->values()->all()
+                : [],
             'media_count' => $post->relationLoaded('media') ? $post->media->count() : (int) ($post->media_count ?? 0),
             'first_media' => $firstMedia ? $this->contentMediaPayload($firstMedia) : null,
             'approval_required' => (bool) $post->approval_required,
@@ -100,6 +103,7 @@ trait SerializesContent
         $user = request()->user();
 
         return $this->contentPostSummary($post) + [
+            'needs_client_approval' => \App\Services\ContentApprovalLock::needsClient($post),
             'caption' => $post->caption,
             'drive_link' => $post->drive_link,
             'hashtags' => $post->hashtags,

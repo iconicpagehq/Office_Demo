@@ -15,11 +15,63 @@ class TaskController extends BaseApiController
 {
     use ApiHelpers, SerializesDomain;
 
-    public function index(Request $request)
+    public function index(Request $request, TaskService $taskService)
     {
+        $user = $request->user();
+        $view = (string) ($request->query('view', $request->query('tab', 'my_tasks')));
+
+        if ($request->boolean('mine_only')) {
+            $view = 'my_tasks';
+        }
+
         $query = Task::query()
-            ->forUser($request->user()->id)
             ->with(['assignee', 'creator', 'project']);
+
+        $applyMyScope = function ($q) use ($user) {
+            $q->where(function ($sq) use ($user) {
+                $sq->where('assigned_to', $user->id)
+                    ->orWhereHas('subtasks', fn ($sub) => $sub->where('assigned_to', $user->id));
+            });
+        };
+
+        $applyTeamScope = function ($q) use ($user, $taskService) {
+            if ($user->isAdmin()) {
+                return;
+            }
+
+            $teamMemberIds = $taskService->eligibleDelegates($user)
+                ->pluck('id')
+                ->push($user->id)
+                ->unique()
+                ->all();
+            $userDept = strtolower(trim((string) $user->department));
+
+            $q->where(function ($sq) use ($teamMemberIds, $user, $userDept) {
+                $sq->whereIn('assigned_to', $teamMemberIds)
+                    ->orWhere('assigned_by', $user->id)
+                    ->orWhereHas('subtasks', fn ($sub) => $sub->whereIn('assigned_to', $teamMemberIds));
+
+                if ($userDept !== '') {
+                    $sq->orWhereRaw('LOWER(department) = ?', [$userDept]);
+                }
+            });
+        };
+
+        $isManager = $user->isAdmin() || $user->isManager() || $user->can('tasks.create') || $user->subordinates()->exists();
+
+        match ($view) {
+            'created_by_me', 'created' => $query->where('assigned_by', $user->id),
+            'team_tasks', 'team' => $applyTeamScope($query),
+            'overdue' => (function () use ($query, $isManager, $applyTeamScope, $applyMyScope) {
+                $query->overdue();
+                if ($isManager) {
+                    $applyTeamScope($query);
+                } else {
+                    $applyMyScope($query);
+                }
+            })(),
+            default => $applyMyScope($query),
+        };
 
         if ($request->filled('status')) {
             $query->where('status', $request->query('status'));
@@ -79,19 +131,35 @@ class TaskController extends BaseApiController
         ], 'Task stats loaded.');
     }
 
+    public function delegates(Request $request, TaskService $taskService)
+    {
+        $task = $request->filled('task_id') ? Task::find($request->integer('task_id')) : null;
+        $candidates = $taskService->eligibleDelegates($request->user(), $task);
+
+        if ($request->filled('search')) {
+            $needle = strtolower(trim((string) $request->query('search')));
+            $candidates = $candidates->filter(function ($u) use ($needle) {
+                return str_contains(strtolower((string) $u->name), $needle)
+                    || str_contains(strtolower((string) $u->email), $needle);
+            });
+        }
+
+        return $this->sendResponse(
+            $candidates->map(fn ($u) => $this->userBrief($u))->values()->all(),
+            'Eligible delegates loaded.'
+        );
+    }
+
     public function show(Request $request, Task $task)
     {
-        $task = Task::query()
-            ->forUser($request->user()->id)
-            ->with(['assignee', 'creator', 'project', 'comments.user', 'subtasks'])
-            ->findOrFail($task->id);
+        $task->load(['assignee', 'creator', 'project', 'comments.user', 'subtasks']);
+        abort_unless($request->user()->can('view', $task), 403, 'You do not have permission to view this task.');
 
         return $this->sendResponse($this->taskPayload($task, true), 'Task loaded.');
     }
 
     public function update(Request $request, Task $task, TaskService $taskService)
     {
-        $task = Task::query()->forUser($request->user()->id)->findOrFail($task->id);
         abort_unless($request->user()->can('update', $task), 403, 'You do not have permission to update this task.');
 
         $validated = $request->validate([
@@ -141,9 +209,31 @@ class TaskController extends BaseApiController
         );
     }
 
+    public function delegate(Request $request, Task $task, TaskService $taskService)
+    {
+        abort_unless($request->user()->can('delegate', $task), 403, 'You do not have permission to delegate this task.');
+
+        $validated = $request->validate([
+            'assigned_to' => 'required|exists:users,id',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $task = $taskService->delegateTask(
+            $task,
+            $request->user(),
+            (int) $validated['assigned_to'],
+            $validated['notes'] ?? null
+        );
+
+        return $this->sendResponse(
+            $this->taskPayload($task->load(['assignee', 'creator', 'project'])),
+            'Task delegated.'
+        );
+    }
+
     public function addComment(Request $request, Task $task, TaskService $taskService)
     {
-        $task = Task::query()->forUser($request->user()->id)->findOrFail($task->id);
+        abort_unless($request->user()->can('comment', $task), 403, 'You do not have permission to comment on this task.');
 
         $validated = $request->validate([
             'comment' => 'required|string|max:5000',

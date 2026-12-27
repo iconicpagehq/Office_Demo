@@ -27,6 +27,6 @@ class ExpenseController extends BaseApiController
     {
         $request->headers->set('Accept', 'application/json');
 
-        return $myExpenses->destroy($request, $expense);
+        return $myExpenses->destroy($expense, $request);
     }
 }

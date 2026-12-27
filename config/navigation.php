@@ -349,6 +349,13 @@ return [
                     'active' => ['content.posts.*'],
                 ],
                 [
+                    'label' => 'Client Approvals',
+                    'icon' => 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
+                    'url' => '/content/approvals',
+                    'permission' => 'content.view',
+                    'active' => [],
+                ],
+                [
                     'label' => 'Publishing Queue',
                     'icon' => 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z',
                     'route' => 'content.queue',

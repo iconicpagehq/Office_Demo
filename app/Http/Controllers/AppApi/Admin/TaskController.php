@@ -101,6 +101,8 @@ class TaskController extends BaseApiController
 
     public function store(Request $request, TaskService $taskService)
     {
+        abort_unless($request->user()->can('create', Task::class), 403, 'You do not have permission to create tasks.');
+
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',

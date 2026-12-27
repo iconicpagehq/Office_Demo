@@ -133,6 +133,8 @@ class ContentCalendarController extends Controller
                     'planned' => $stats['planned'] ?? 0,
                     'in_creation' => $stats['in_creation'] ?? 0,
                     'pending_review' => $stats['pending_review'] ?? 0,
+                    'plans_awaiting_client' => \App\Models\ContentMonthlyPlan::where('status', 'sent')->count(),
+                    'plans_with_changes' => \App\Models\ContentMonthlyPlan::where('status', 'changes_requested')->count(),
                     'approved' => $stats['approved'] ?? 0,
                     'scheduled' => $stats['scheduled'] ?? 0,
                     'published' => $stats['published'] ?? 0,
@@ -179,8 +181,14 @@ class ContentCalendarController extends Controller
 
         $query = ContentPost::query()
             ->with(['brand', 'client', 'assignee', 'media', 'platformSchedules.socialAccount'])
-            ->forUser($request->user())
+            // Whoever publishes needs the whole day's list, not only their own posts.
+            ->when(! $request->user()->can('content.publish'), fn ($q) => $q->forUser($request->user()))
             ->whereIn('status', ['approved', 'scheduled']);
+
+        // Due today includes anything overdue.
+        if ($request->input('due') === 'today') {
+            $query->whereNotNull('scheduled_at')->where('scheduled_at', '<=', now()->endOfDay());
+        }
 
         if ($request->filled('brand_id')) {
             $query->where('brand_id', $request->input('brand_id'));

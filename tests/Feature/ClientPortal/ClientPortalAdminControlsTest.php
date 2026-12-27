@@ -140,8 +140,7 @@ class ClientPortalAdminControlsTest extends ClientPortalTestCase
     {
         $customer = $this->customer();
         $brand = Brand::create(['customer_id' => $customer->id, 'name' => 'Visibility Brand']);
-        $manager = User::factory()->create(['department' => 'marketing', 'designation' => 'Marketing Manager']);
-        $manager->assignRbacRole('marketing_manager');
+        $manager = $this->userWithPermissions(['content.view', 'content.create', 'content.edit']);
 
         $this->actingAs($manager)->post(route('content.posts.store'), [
             'brand_id' => $brand->id,
@@ -155,7 +154,7 @@ class ClientPortalAdminControlsTest extends ClientPortalTestCase
             'brand_id' => $brand->id,
             'title' => 'Visible Managed Post',
             'post_type' => 'single_image',
-            'status' => 'scheduled',
+            'status' => 'planned',
             'scheduled_at' => now()->addDay(),
             'client_visible' => '1',
         ])->assertRedirect();

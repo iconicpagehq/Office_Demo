@@ -14,6 +14,15 @@ class UpdateContentPostRequest extends FormRequest
         return $this->user()->can('update', $post);
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('scheduled_date') && ! $this->filled('scheduled_at')) {
+            $this->merge(['scheduled_at' => $this->filled('scheduled_date')
+                ? $this->input('scheduled_date') . ' ' . ($this->input('scheduled_time') ?: '12:00')
+                : null]);
+        }
+    }
+
     public function rules(): array
     {
         return [
@@ -38,7 +47,7 @@ class UpdateContentPostRequest extends FormRequest
     public function withValidator($validator)
     {
         $validator->after(function ($validator) {
-            if ($this->has('client_visible') && ! $this->user()->can('client_reporting.manage')) {
+            if ($this->has('client_visible') && ! $this->user()->can('share', \App\Models\ContentPost::class)) {
                 $validator->errors()->add('client_visible', 'You do not have permission to share content in the client portal.');
             }
 

@@ -137,7 +137,7 @@ final class Rbac
         // users.department stores the department name as a string.
         'departments'        => ['view', 'create', 'edit'],
         'tasks'              => ['view', 'create', 'edit', 'delete'],
-        'content'            => ['view', 'create', 'edit', 'delete', 'assign', 'review', 'publish', 'brands', 'accounts', 'reports'],
+        'content'            => ['view', 'create', 'edit', 'delete', 'assign', 'review', 'publish', 'share', 'brands', 'accounts', 'reports'],
         'reports'            => ['costing', 'view', 'performance'],
         'settings'           => ['view'],
         'audit_logs'         => ['view'],

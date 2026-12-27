@@ -5,6 +5,7 @@ namespace App\Http\Controllers\AppApi\Client;
 use App\Http\Controllers\Api\BaseApiController;
 use App\Http\Controllers\AppApi\Concerns\ApiHelpers;
 use App\Http\Controllers\AppApi\Concerns\SerializesDomain;
+use App\Models\ContentMonthlyPlan;
 use App\Models\ContentPost;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
@@ -30,6 +31,16 @@ class OverviewController extends BaseApiController
             ->where('content_posts.status', 'scheduled')
             ->whereNotNull('content_posts.scheduled_at')
             ->where('content_posts.scheduled_at', '>=', now())
+            ->count();
+
+        // Only plans still waiting on the client; one already sent back is the team's move.
+        $awaitingCount = (clone $socialQuery)
+            ->where('content_posts.status', 'pending_review')
+            ->whereIn('content_posts.monthly_plan_id', ContentMonthlyPlan::where('status', ContentMonthlyPlan::SENT)->select('id'))
+            ->count();
+        $weekCount = (clone $socialQuery)
+            ->where('content_posts.status', 'scheduled')
+            ->whereBetween('content_posts.scheduled_at', [now()->startOfWeek(), now()->endOfWeek()])
             ->count();
 
         $recentProjects = $projects
@@ -75,6 +86,8 @@ class OverviewController extends BaseApiController
             'content' => [
                 'published' => $publishedCount,
                 'upcoming' => $upcomingCount,
+                'awaiting_approval' => $awaitingCount,
+                'this_week' => $weekCount,
                 'recent' => $recentPosts->map(fn (ContentPost $post) => $this->contentPostPayload($post, '/api/v1/client/media'))->values(),
             ],
             'invoices' => [

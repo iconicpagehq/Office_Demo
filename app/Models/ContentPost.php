@@ -40,6 +40,7 @@ class ContentPost extends Model
     protected $fillable = [
         'client_id',
         'brand_id',
+        'monthly_plan_id',
         'title',
         'post_type',
         'caption',
@@ -53,6 +54,7 @@ class ContentPost extends Model
         'internal_notes',
         'approval_required',
         'status',
+        'approved_at',
         'client_visible',
         'published_at',
         'published_url',
@@ -67,6 +69,15 @@ class ContentPost extends Model
         'require_approval',
         'created_by',
     ];
+
+    /** Set while a save is withdrawing approval; not a column. */
+    public bool $approvalWithdrawn = false;
+
+    protected static function booted(): void
+    {
+        static::updating(fn (ContentPost $post) => \App\Services\ContentApprovalLock::updating($post));
+        static::updated(fn (ContentPost $post) => \App\Services\ContentApprovalLock::updated($post));
+    }
 
     public function getScheduledDateAttribute()
     {
@@ -139,6 +150,7 @@ class ContentPost extends Model
     protected $casts = [
         'scheduled_at'      => 'datetime',
         'published_at'      => 'datetime',
+        'approved_at'       => 'datetime',
         'approval_required' => 'boolean',
         'client_visible'    => 'boolean',
         'is_missed'         => 'boolean',

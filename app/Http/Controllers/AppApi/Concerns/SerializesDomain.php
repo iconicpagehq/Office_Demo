@@ -203,6 +203,9 @@ trait SerializesDomain
             $payload['comments'] = $task->relationLoaded('comments')
                 ? $task->comments->map(fn ($comment) => $this->taskCommentPayload($comment))->values()
                 : [];
+            $payload['collaborators'] = $task->relationLoaded('collaboratorUsers')
+                ? $task->collaboratorUsers->map(fn ($user) => $this->userBrief($user))->values()
+                : [];
             $payload['attachments'] = $task->relationLoaded('attachments')
                 ? $task->attachments->map(fn ($attachment) => [
                     'id' => $attachment->id,
@@ -344,7 +347,9 @@ trait SerializesDomain
                 : null,
             'assignee' => $this->userBrief($post->relationLoaded('assignee') ? $post->assignee : null),
             'reviewer' => $this->userBrief($post->relationLoaded('reviewer') ? $post->reviewer : null),
-            'published_url' => $post->published_url,
+            'published_url' => $this->webUrl($post->published_url),
+            // Only web links: the client portal renders this as a clickable href.
+            'drive_link' => $this->webUrl($post->drive_link),
             'media' => $post->relationLoaded('media')
                 ? $post->media->map(fn (ContentMedia $media) => $this->mediaPayload($media, $mediaBase))->values()
                 : [],
@@ -355,12 +360,18 @@ trait SerializesDomain
                     'scheduled_at' => $this->iso($schedule->scheduled_at),
                     'status' => $schedule->status,
                     'published_at' => $this->iso($schedule->published_at),
-                    'published_url' => $schedule->published_url,
+                    'published_url' => $this->webUrl($schedule->published_url),
                 ])->values()
                 : [],
             'created_at' => $this->iso($post->created_at),
             'updated_at' => $this->iso($post->updated_at),
         ];
+    }
+
+    /** Links are rendered as clickable hrefs, so only http(s) passes. */
+    private function webUrl(?string $url): ?string
+    {
+        return preg_match('#^https?://#i', (string) $url) ? $url : null;
     }
 
     protected function mediaPayload(ContentMedia $media, string $base): array

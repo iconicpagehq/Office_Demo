@@ -36,6 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
             // JSON-safe equivalents for the Android app API.
             'app_client' => \App\Http\Middleware\EnsureAppClientAccess::class,
             'app_client_onboarded' => \App\Http\Middleware\EnsureAppClientOnboarded::class,
+            'app_envelope' => \App\Http\Middleware\AppEnvelope::class,
             'permission' => \Spatie\Permission\Middleware\PermissionMiddleware::class,
             'role' => \Spatie\Permission\Middleware\RoleMiddleware::class,
             // Second layer behind lead email: stays enforced even if the

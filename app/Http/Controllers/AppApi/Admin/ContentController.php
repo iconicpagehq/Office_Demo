@@ -243,8 +243,10 @@ class ContentController extends BaseApiController
 
         $validated = $request->validate([
             'published_at' => 'nullable|date',
-            'published_url' => 'nullable|url|max:255',
-            'live_url' => 'nullable|url|max:255',
+            'published_url' => 'nullable|url:http,https|max:255',
+            'live_url' => 'nullable|url:http,https|max:255',
+            'platform_urls' => 'nullable|array',
+            'platform_urls.*' => 'nullable|url:http,https|max:255',
             'notes' => 'nullable|string|max:1000',
         ]);
 
@@ -253,7 +255,8 @@ class ContentController extends BaseApiController
             $request->user(),
             $validated['published_at'] ?? null,
             $validated['published_url'] ?? $validated['live_url'] ?? null,
-            $validated['notes'] ?? null
+            $validated['notes'] ?? null,
+            $validated['platform_urls'] ?? []
         );
 
         return $this->sendResponse($this->contentPostPayload($post->fresh(), self::MEDIA_BASE), 'Content marked as published.');

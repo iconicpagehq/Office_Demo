@@ -151,7 +151,7 @@ class RolePermissionSeeder extends Seeder
                 'team.view',
                 'reports.performance',
                 'tasks.view', 'tasks.create', 'tasks.edit', 'tasks.delete',
-                'content.view', 'content.create', 'content.edit', 'content.delete', 'content.assign', 'content.review', 'content.publish', 'content.brands', 'content.accounts', 'content.reports',
+                'content.view', 'content.create', 'content.edit', 'content.delete', 'content.assign', 'content.review', 'content.publish', 'content.share', 'content.brands', 'content.accounts', 'content.reports',
                 'expenses.view', 'expenses.approve',
                 'attendance.view',
                 'leaves.view', 'leaves.approve',
@@ -244,6 +244,7 @@ class RolePermissionSeeder extends Seeder
                 'content.create',
                 'content.edit',
                 'content.publish',
+                'content.share',
             ]));
         }
 

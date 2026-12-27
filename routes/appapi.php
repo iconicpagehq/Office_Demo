@@ -81,6 +81,8 @@ Route::prefix('v1')->name('app.')->group(function () {
 
         // ---- Admin ---------------------------------------------------------
         Route::prefix('admin')->name('admin.')->middleware('role:admin')->group(function () {
+            require __DIR__ . '/appapi_admin.php';
+
             Route::get('dashboard', [Admin\DashboardController::class, 'index']);
             Route::get('dashboard/breakdown', [Admin\DashboardController::class, 'breakdown']);
             Route::get('lookups', [Admin\LookupController::class, 'index']);
@@ -126,7 +128,6 @@ Route::prefix('v1')->name('app.')->group(function () {
             // Tasks
             Route::get('tasks', [Admin\TaskController::class, 'index']);
             Route::get('tasks/stats', [Admin\TaskController::class, 'stats']);
-            Route::post('tasks', [Admin\TaskController::class, 'store']);
             Route::get('tasks/{task}', [Admin\TaskController::class, 'show']);
             Route::put('tasks/{task}', [Admin\TaskController::class, 'update']);
             Route::patch('tasks/{task}/status', [Admin\TaskController::class, 'updateStatus']);
@@ -173,15 +174,6 @@ Route::prefix('v1')->name('app.')->group(function () {
             Route::post('content/{post}/fail', [Admin\ContentController::class, 'fail']);
             Route::post('content/{post}/reschedule', [Admin\ContentController::class, 'reschedule']);
 
-            // Attendance
-            Route::get('attendance', [Admin\AttendanceController::class, 'daily']);
-            Route::get('attendance/daily', [Admin\AttendanceController::class, 'daily']);
-            Route::get('attendance/monthly', [Admin\AttendanceController::class, 'monthly']);
-            Route::post('attendance/mark-absents', [Admin\AttendanceController::class, 'markAbsents']);
-            Route::post('attendance', [Admin\AttendanceController::class, 'store']);
-            Route::match(['put', 'patch'], 'attendance/{attendance}', [Admin\AttendanceController::class, 'update'])->whereNumber('attendance');
-            Route::delete('attendance/{attendance}', [Admin\AttendanceController::class, 'destroy'])->whereNumber('attendance');
-
             // Leaves
             Route::get('leaves', [Admin\LeaveController::class, 'index']);
             Route::get('leaves/types', [Admin\LeaveController::class, 'types']);
@@ -195,6 +187,14 @@ Route::prefix('v1')->name('app.')->group(function () {
         // ---- Admin/HR/Manager Shared Endpoints -----------------------------
         Route::prefix('admin')->name('admin.')->middleware('staff')->group(function () {
             Route::post('projects', [Admin\ProjectController::class, 'store']);
+            Route::post('tasks', [Admin\TaskController::class, 'store']);
+            Route::get('attendance', [Admin\AttendanceController::class, 'daily']);
+            Route::get('attendance/daily', [Admin\AttendanceController::class, 'daily']);
+            Route::get('attendance/monthly', [Admin\AttendanceController::class, 'monthly']);
+            Route::post('attendance/mark-absents', [Admin\AttendanceController::class, 'markAbsents']);
+            Route::post('attendance', [Admin\AttendanceController::class, 'store']);
+            Route::match(['put', 'patch'], 'attendance/{attendance}', [Admin\AttendanceController::class, 'update'])->whereNumber('attendance');
+            Route::delete('attendance/{attendance}', [Admin\AttendanceController::class, 'destroy'])->whereNumber('attendance');
             Route::get('leaves/balances', [Admin\LeaveController::class, 'balances'])->middleware('permission:leaves.view');
             Route::post('leaves/balances/{balance}', [Admin\LeaveController::class, 'updateBalance'])->whereNumber('balance')->middleware('permission:leaves.settings');
         });
@@ -234,9 +234,12 @@ Route::prefix('v1')->name('app.')->group(function () {
             // Tasks
             Route::get('tasks', [Staff\TaskController::class, 'index']);
             Route::get('tasks/stats', [Staff\TaskController::class, 'stats']);
+            Route::get('tasks/delegates', [Staff\TaskController::class, 'delegates']);
+            Route::post('tasks', [Admin\TaskController::class, 'store']);
             Route::get('tasks/{task}', [Staff\TaskController::class, 'show'])->whereNumber('task');
             Route::match(['put', 'patch'], 'tasks/{task}', [Staff\TaskController::class, 'update'])->whereNumber('task');
             Route::patch('tasks/{task}/status', [Staff\TaskController::class, 'updateStatus'])->whereNumber('task');
+            Route::post('tasks/{task}/delegate', [Staff\TaskController::class, 'delegate'])->whereNumber('task');
             Route::post('tasks/{task}/comments', [Staff\TaskController::class, 'addComment'])->whereNumber('task');
             Route::post('tasks/{task}/subtasks', [Staff\TaskController::class, 'addSubtask'])->whereNumber('task');
             Route::patch('tasks/{task}/subtasks/{subtask}', [Staff\TaskController::class, 'updateSubtask'])->whereNumber('task')->whereNumber('subtask');
@@ -306,6 +309,12 @@ Route::prefix('v1')->name('app.')->group(function () {
                 Route::get('invoices', [Client\InvoiceController::class, 'index']);
                 Route::get('invoices/{invoice}', [Client\InvoiceController::class, 'show'])->whereNumber('invoice');
                 Route::get('invoices/{invoice}/pdf', [Client\InvoiceController::class, 'pdf'])->whereNumber('invoice');
+                Route::get('monthly-plans', [Client\MonthlyPlanController::class, 'index']);
+                Route::get('monthly-plans/{plan}', [Client\MonthlyPlanController::class, 'show'])->whereNumber('plan');
+                Route::post('monthly-plans/{plan}/approve', [Client\MonthlyPlanController::class, 'approve'])->whereNumber('plan');
+                Route::post('monthly-plans/{plan}/request-changes', [Client\MonthlyPlanController::class, 'requestChanges'])->whereNumber('plan');
+                Route::post('monthly-plans/{plan}/posts/{post}/flag', [Client\MonthlyPlanController::class, 'flagPost'])->whereNumber('plan')->whereNumber('post');
+                Route::post('monthly-plans/{plan}/posts/{post}/approve', [Client\MonthlyPlanController::class, 'approvePost'])->whereNumber('plan')->whereNumber('post');
                 Route::get('content', [Client\ContentController::class, 'index']);
                 Route::get('content/{post}', [Client\ContentController::class, 'show'])->whereNumber('post');
                 Route::get('media/{media}', [Client\ContentController::class, 'previewMedia'])->whereNumber('media');

@@ -79,6 +79,7 @@ final class ClientPortalQueryService
                 'content_posts.title',
                 'content_posts.post_type',
                 'content_posts.caption',
+                'content_posts.drive_link',
                 'content_posts.hashtags',
                 'content_posts.scheduled_at',
                 'content_posts.timezone',
@@ -217,6 +218,12 @@ final class ClientPortalQueryService
             ->whereIn('content_posts.client_id', $this->access->eligibleCustomerIds($user))
             ->when($customerId !== null, fn (Builder $query) => $query->where('content_posts.client_id', $customerId))
             ->where('content_posts.client_visible', true)
-            ->whereIn('content_posts.status', ['scheduled', 'published']);
+            // Unapproved posts show only once they are part of a sent month plan,
+            // so internal review stays internal.
+            ->where(fn (Builder $query) => $query
+                ->whereIn('content_posts.status', ['scheduled', 'published'])
+                ->orWhere(fn (Builder $inPlan) => $inPlan
+                    ->whereNotNull('content_posts.monthly_plan_id')
+                    ->whereIn('content_posts.status', ContentMonthlyPlanService::REVIEW_STATUSES)));
     }
 }

@@ -26,6 +26,17 @@ class ContentPostPolicy extends BasePolicy
             || $post->tasks()->where('assigned_to', $user->id)->exists();
     }
 
+    /**
+     * Share a post in the client portal. client_reporting.manage is still
+     * accepted so nobody who could share before loses the ability.
+     */
+    public function share(User $user): bool
+    {
+        return $user->isAdmin()
+            || $this->permitted($user, 'content.share')
+            || $this->permitted($user, 'client_reporting.manage');
+    }
+
     public function create(User $user): bool
     {
         return $this->permitted($user, 'content.create');
