@@ -42,6 +42,7 @@ class User extends Authenticatable
     protected $fillable = [
         'emp_id',
         'name',
+        'username',
         'email',
         'password',
         // 'role' is a read-only mirror of the Spatie role. It is deliberately

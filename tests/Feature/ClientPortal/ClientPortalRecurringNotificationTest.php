@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\ClientPortal;
 
+use Laravel\Sanctum\Sanctum;
 use App\Models\Customer;
 use App\Models\RecurringInvoiceTemplate;
 use App\Services\RecurringInvoiceService;
@@ -45,14 +46,19 @@ class ClientPortalRecurringNotificationTest extends ClientPortalTestCase
 
         $customer = $this->customer(['email' => 'billing@acme.test']);
         $user = $this->portalUser([$customer]);
+        $outsider = $this->portalUser([$this->customer()]);
 
         $invoice = app(RecurringInvoiceService::class)->generateFromTemplate($this->template($customer));
 
-        $this->actingAs($user)->get(route('portal.dashboard'))
-            ->assertOk()
-            ->assertSee('aria-label="Notifications"', false)
-            ->assertSee('has been generated')
-            ->assertSee($invoice->invoice_number);
+        Sanctum::actingAs($user);
+        $this->getJson('/api/v1/notifications')->assertOk()
+            ->assertJsonCount(1, 'data.items')
+            ->assertSee($invoice->invoice_number)
+            ->assertSee('has been generated');
+        $this->getJson('/api/v1/notifications/unread-count')->assertOk()->assertJsonPath('data.unread_count', 1);
+
+        Sanctum::actingAs($outsider);
+        $this->getJson('/api/v1/notifications')->assertOk()->assertJsonCount(0, 'data.items');
     }
 
     public function test_a_client_can_mark_a_recurring_invoice_notification_as_read(): void

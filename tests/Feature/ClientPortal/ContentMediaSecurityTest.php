@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\ClientPortal;
 
+use Laravel\Sanctum\Sanctum;
 use App\Models\ContentMedia;
 use Illuminate\Support\Facades\Storage;
 
@@ -112,20 +113,22 @@ class ContentMediaSecurityTest extends ClientPortalTestCase
         $post = $this->contentPost($customer);
         $media = $this->media($post);
         Storage::disk('local')->put($media->file_path, base64_decode(self::PNG_BASE64));
+        $foreign = $this->media($this->contentPost($this->customer()));
+        Storage::disk('local')->put($foreign->file_path, base64_decode(self::PNG_BASE64));
 
-        $this->actingAs($user)->get(route('portal.social.index'))
-            ->assertOk()
-            ->assertSee(route('portal.media.show', $media), false)
-            ->assertDontSee('/storage/content_media', false);
-        $this->actingAs($user)->get(route('portal.social.show', $post))
-            ->assertOk()
-            ->assertSee(route('portal.media.show', $media), false)
-            ->assertSee(route('portal.media.download', $media), false)
-            ->assertDontSee('/storage/content_media', false);
-        $this->actingAs($this->staff)->get(route('content.posts.show', $post))
-            ->assertOk()
-            ->assertSee(route('content.posts.media.show', [$post, $media]), false)
-            ->assertDontSee('/storage/content_media', false);
+        $staff = $this->actingAs($this->staff)->getJson(route('content.posts.show', $post))->assertOk();
+        $this->assertStringNotContainsString('storage/content_media', json_encode($staff->json(), JSON_UNESCAPED_SLASHES));
+
+        Sanctum::actingAs($user);
+        $show = $this->getJson("/api/v1/client/content/{$post->id}")->assertOk()
+            ->assertJsonPath('data.media.0.preview_url', url("/api/v1/client/media/{$media->id}"))
+            ->assertJsonPath('data.media.0.download_url', url("/api/v1/client/media/{$media->id}/download"));
+        $this->assertStringNotContainsString('storage/content_media', json_encode($show->json(), JSON_UNESCAPED_SLASHES));
+
+        $this->get("/api/v1/client/media/{$media->id}")->assertOk()->assertPrivateHeader();
+        $this->get("/api/v1/client/media/{$media->id}/download")->assertOk()->assertPrivateHeader();
+        $this->getJson("/api/v1/client/media/{$foreign->id}")->assertNotFound();
+        $this->getJson("/api/v1/client/media/{$foreign->id}/download")->assertNotFound();
     }
 
     public function test_legacy_media_migration_dry_run_does_not_write_or_delete(): void

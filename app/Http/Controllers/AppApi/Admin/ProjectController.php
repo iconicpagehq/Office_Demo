@@ -88,6 +88,10 @@ class ProjectController extends BaseApiController
             ? ($validated['department'] ?? null)
             : ($validated['department'] ?? $user->department);
 
+        if (Project::nameTaken($validated['title'], isset($validated['customer_id']) ? (int) $validated['customer_id'] : null, $validated['client_name'] ?? null, $department)) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['title' => Project::DUPLICATE_MESSAGE]);
+        }
+
         $project = Project::create([
             'title' => $validated['title'],
             'description' => $validated['description'] ?? null,

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\ClientPortal;
 
+use Laravel\Sanctum\Sanctum;
 use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -16,19 +17,16 @@ class ClientPortalInvoicesTest extends ClientPortalTestCase
         $otherCustomer = $this->customer(['name' => 'Other Client']);
         $user = $this->portalUser([$customer]);
 
-        $this->invoice($customer, ['invoice_number' => 'INV-2026-0001', 'status' => 'sent']);
-        $this->invoice($customer, ['invoice_number' => 'INV-2026-0002', 'status' => 'paid']);
-        $this->invoice($customer, ['invoice_number' => 'INV-2026-0003', 'status' => 'draft']);
-        $this->invoice($otherCustomer, ['invoice_number' => 'INV-2026-0004', 'status' => 'sent']);
+        $sent = $this->invoice($customer, ['status' => 'sent']);
+        $paid = $this->invoice($customer, ['status' => 'paid']);
+        $this->invoice($customer, ['status' => 'draft']);
+        $this->invoice($otherCustomer, ['status' => 'sent']);
 
-        $this->actingAs($user)->get(route('portal.invoices.index'))
-            ->assertOk()
-            ->assertSee('INV-2026-0001')
-            ->assertSee('INV-2026-0002')
-            ->assertDontSee('INV-2026-0003')
-            ->assertDontSee('INV-2026-0004')
-            ->assertSee('First Client')
+        Sanctum::actingAs($user);
+        $response = $this->getJson('/api/v1/client/invoices')->assertOk()->assertCachedPrivately()
             ->assertDontSee('Other Client');
+
+        $this->assertEqualsCanonicalizing([$sent->id, $paid->id], array_column($response->json('data.items'), 'id'));
     }
 
     public function test_portal_invoice_detail_is_scoped_and_shows_items_and_payments(): void
@@ -55,18 +53,19 @@ class ClientPortalInvoicesTest extends ClientPortalTestCase
             'created_by' => $this->staff->id,
         ]);
 
-        $this->actingAs($user)->get(route('portal.invoices.show', $invoice))
+        Sanctum::actingAs($user);
+        $this->getJson("/api/v1/client/invoices/{$invoice->id}")
             ->assertOk()
             ->assertSee('INV-2026-0100')
             ->assertSee('Website retainer')
             ->assertSee('Bank Transfer')
             ->assertSee('TXN-9988');
 
-        $foreign = $this->invoice($otherCustomer, ['invoice_number' => 'INV-2026-0101']);
-        $this->actingAs($user)->get(route('portal.invoices.show', $foreign))->assertNotFound();
+        $foreign = $this->invoice($otherCustomer);
+        $this->getJson("/api/v1/client/invoices/{$foreign->id}")->assertNotFound();
 
-        $draft = $this->invoice($customer, ['invoice_number' => 'INV-2026-0102', 'status' => 'draft']);
-        $this->actingAs($user)->get(route('portal.invoices.show', $draft))->assertNotFound();
+        $draft = $this->invoice($customer, ['status' => 'draft']);
+        $this->getJson("/api/v1/client/invoices/{$draft->id}")->assertNotFound();
     }
 
     public function test_portal_invoice_filters_apply_status_date_range_and_sort(): void
@@ -74,32 +73,18 @@ class ClientPortalInvoicesTest extends ClientPortalTestCase
         $customer = $this->customer();
         $user = $this->portalUser([$customer]);
 
-        $this->invoice($customer, [
-            'invoice_number' => 'INV-OLD-0001',
-            'status' => 'sent',
-            'invoice_date' => now()->subDays(30)->toDateString(),
-        ]);
-        $this->invoice($customer, [
-            'invoice_number' => 'INV-NEW-0002',
-            'status' => 'paid',
-            'invoice_date' => now()->subDays(2)->toDateString(),
-        ]);
+        $old = $this->invoice($customer, ['status' => 'sent', 'invoice_date' => now()->subDays(30)->toDateString()]);
+        $new = $this->invoice($customer, ['status' => 'paid', 'invoice_date' => now()->subDays(2)->toDateString()]);
 
-        $this->actingAs($user)->get(route('portal.invoices.index', [
-            'date_from' => now()->subDays(7)->toDateString(),
-            'date_to' => now()->toDateString(),
-        ]))
-            ->assertOk()
-            ->assertSee('INV-NEW-0002')
-            ->assertDontSee('INV-OLD-0001');
+        Sanctum::actingAs($user);
+        $ids = fn (array $query) => array_column(
+            $this->getJson('/api/v1/client/invoices?' . http_build_query($query))->assertOk()->json('data.items'),
+            'id'
+        );
 
-        $this->actingAs($user)->get(route('portal.invoices.index', ['status' => 'sent']))
-            ->assertOk()
-            ->assertSee('INV-OLD-0001')
-            ->assertDontSee('INV-NEW-0002');
-
-        $sorted = $this->actingAs($user)->get(route('portal.invoices.index', ['sort' => 'oldest']))->getContent();
-        $this->assertLessThan(strpos($sorted, 'INV-NEW-0002'), strpos($sorted, 'INV-OLD-0001'));
+        $this->assertSame([$new->id], $ids(['date_from' => now()->subDays(7)->toDateString(), 'date_to' => now()->toDateString()]));
+        $this->assertSame([$old->id], $ids(['status' => 'sent']));
+        $this->assertSame([$old->id, $new->id], $ids(['sort' => 'oldest']));
     }
 
     public function test_portal_invoice_pdf_is_scoped_to_eligible_customers(): void

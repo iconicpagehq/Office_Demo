@@ -53,7 +53,7 @@ class LoginController extends Controller
     public function login(Request $request)
     {
         $request->validate([
-            'email' => 'required|email',
+            'email' => 'required|string|max:191', // email or username
             'password' => 'required',
             'account_type' => 'nullable|in:staff,client',
         ]);
@@ -65,7 +65,7 @@ class LoginController extends Controller
          | `admin` middleware is no longer applied to business routes.
          */
         $credentials = [
-            'email' => $request->email,
+            str_contains($request->email, '@') ? 'email' : 'username' => $request->email,
             'password' => $request->password,
         ];
 

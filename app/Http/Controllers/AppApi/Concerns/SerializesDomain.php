@@ -324,6 +324,10 @@ trait SerializesDomain
 
     protected function contentPostPayload(ContentPost $post, string $mediaBase = '/api/v1/admin/content/media'): array
     {
+        // Staff still see what was saved, so they can correct it.
+        $forClient = str_starts_with($mediaBase, '/api/v1/client/');
+        $link = fn (?string $url) => $forClient ? $this->withoutCredentials($this->webUrl($url)) : $this->webUrl($url);
+
         return [
             'id' => $post->id,
             'title' => $post->title,
@@ -347,9 +351,9 @@ trait SerializesDomain
                 : null,
             'assignee' => $this->userBrief($post->relationLoaded('assignee') ? $post->assignee : null),
             'reviewer' => $this->userBrief($post->relationLoaded('reviewer') ? $post->reviewer : null),
-            'published_url' => $this->webUrl($post->published_url),
+            'published_url' => $link($post->published_url),
             // Only web links: the client portal renders this as a clickable href.
-            'drive_link' => $this->webUrl($post->drive_link),
+            'drive_link' => $link($post->drive_link),
             'media' => $post->relationLoaded('media')
                 ? $post->media->map(fn (ContentMedia $media) => $this->mediaPayload($media, $mediaBase))->values()
                 : [],
@@ -360,7 +364,7 @@ trait SerializesDomain
                     'scheduled_at' => $this->iso($schedule->scheduled_at),
                     'status' => $schedule->status,
                     'published_at' => $this->iso($schedule->published_at),
-                    'published_url' => $this->webUrl($schedule->published_url),
+                    'published_url' => $link($schedule->published_url),
                 ])->values()
                 : [],
             'created_at' => $this->iso($post->created_at),
@@ -369,6 +373,17 @@ trait SerializesDomain
     }
 
     /** Links are rendered as clickable hrefs, so only http(s) passes. */
+    /** Null for a link that carries a username or password. */
+    protected function withoutCredentials(?string $url): ?string
+    {
+        // Browsers drop tabs and newlines and read a backslash as a slash.
+        $seen = str_replace(["\t", "\r", "\n", '\\'], ['', '', '', '/'], trim((string) $url));
+
+        return preg_match('~^[a-z][a-z0-9+.-]*:/*[^/?#]*@~i', $seen) && ! str_starts_with(strtolower($seen), 'mailto:')
+            ? null
+            : $url;
+    }
+
     private function webUrl(?string $url): ?string
     {
         return preg_match('#^https?://#i', (string) $url) ? $url : null;

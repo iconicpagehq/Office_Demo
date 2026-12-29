@@ -267,6 +267,10 @@ class KycService
                     'phone' => ['required', 'regex:/^(\+?91[-\s]?)?[6-9]\d{9}$/'],
                     'alternate_phone' => ['nullable', 'regex:/^(\+?91[-\s]?)?[6-9]\d{9}$/'],
                     'address' => ['nullable', 'string', 'max:400'],
+                    'guardian_name' => ['nullable', 'string', 'max:150'],
+                    'guardian_relationship' => ['nullable', 'in:'.implode(',', $relations)],
+                    'guardian_phone' => ['nullable', 'regex:/^(\+?91[-\s]?)?[6-9]\d{9}$/'],
+                    'guardian_address' => ['nullable', 'string', 'max:400'],
                 ];
 
             default:
@@ -407,6 +411,10 @@ class KycService
             'phone' => $this->digits($data['phone'] ?? null),
             'alternate_phone' => $this->digits($data['alternate_phone'] ?? null),
             'address' => $this->text($data['address'] ?? null),
+            'guardian_name' => $this->text($data['guardian_name'] ?? null),
+            'guardian_relationship' => $this->text($data['guardian_relationship'] ?? null),
+            'guardian_phone' => $this->digits($data['guardian_phone'] ?? null),
+            'guardian_address' => $this->text($data['guardian_address'] ?? null),
         ];
     }
 

@@ -13,11 +13,15 @@ use App\Models\User;
 use App\Rbac\Rbac;
 use App\Services\ClientPortalProvisioningService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class ClientReportingController extends Controller
 {
     use AuthorizesByPermission;
     use SerializesAdmin;
+
+    /** No "@", so a username can never be mistaken for an email at sign-in. */
+    private const USERNAME_RULES = ['string', 'min:3', 'max:60', 'regex:/^[A-Za-z0-9._-]+$/', 'unique:users,username'];
 
     public function __construct(private readonly ClientPortalProvisioningService $provisioning)
     {
@@ -81,6 +85,10 @@ class ClientReportingController extends Controller
             'phone' => ['nullable', 'string', 'max:30'],
             'portal_enabled' => ['sometimes', 'boolean'],
             'create_portal_user' => ['sometimes', 'boolean'],
+            'username' => [
+                Rule::requiredIf(fn () => $request->boolean('create_portal_user', true)),
+                'nullable', ...self::USERNAME_RULES,
+            ],
         ]);
 
         $portalEnabled = $request->boolean('portal_enabled', true);
@@ -104,7 +112,7 @@ class ClientReportingController extends Controller
         if ($request->boolean('create_portal_user', true)) {
             $this->provisioning->createUser($customer, [
                 'name' => $validated['name'],
-                'email' => $validated['email'],
+                'username' => $validated['username'],
             ]);
         }
 
@@ -133,7 +141,7 @@ class ClientReportingController extends Controller
             ->active()
             ->whereDoesntHave('portalCustomers', fn ($q) => $q->where('customers.id', $customer->id))
             ->orderBy('name')
-            ->get(['id', 'name', 'email']);
+            ->get(['id', 'name', 'username', 'email']);
 
         $unlinkedProjects = Project::query()
             ->whereNull('customer_id')
@@ -215,13 +223,24 @@ class ClientReportingController extends Controller
         return back()->with('success', $message);
     }
 
+    public function suggestUsername(Request $request)
+    {
+        $this->authorizePermission('client_reporting.manage');
+
+        $validated = $request->validate(['name' => ['required', 'string', 'max:150']]);
+
+        return response()->json(['success' => true, 'data' => [
+            'username' => $this->provisioning->suggestUsername($validated['name']),
+        ]]);
+    }
+
     public function storeUser(Request $request, Customer $customer)
     {
         $this->authorizePermission('client_reporting.manage');
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
-            'email' => ['required', 'string', 'email', 'max:191'],
+            'username' => ['required', ...self::USERNAME_RULES],
         ]);
 
         $user = $this->provisioning->createUser($customer, $validated);

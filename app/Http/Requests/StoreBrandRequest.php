@@ -26,6 +26,7 @@ class StoreBrandRequest extends FormRequest
             'name'        => 'required|string|max:150',
             'slug'        => 'nullable|string|max:150',
             'website'     => 'nullable|url|max:255',
+            'drive_link'  => 'nullable|url|max:2048',
             'industry'    => 'nullable|string|max:100',
             'description' => 'nullable|string|max:1000',
             'color'       => 'nullable|string|max:50',

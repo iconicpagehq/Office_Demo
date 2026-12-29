@@ -35,13 +35,14 @@ class AuthController extends BaseApiController
     public function login(Request $request)
     {
         $validated = $request->validate([
-            'email' => 'required|email',
+            'email' => 'required|string|max:191', // email or username
             'password' => 'required|string',
             'device_name' => 'nullable|string|max:100',
         ]);
 
         $email = strtolower(trim($validated['email']));
-        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        $column = str_contains($email, '@') ? 'email' : 'username';
+        $user = User::whereRaw("LOWER({$column}) = ?", [$email])->first();
 
         if (! $user || ! Hash::check($validated['password'], $user->password)) {
             AuditLogger::recordAuth('app_login_failed', null, ['email' => $email]);

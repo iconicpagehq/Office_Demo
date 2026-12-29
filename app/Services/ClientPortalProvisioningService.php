@@ -18,13 +18,29 @@ final class ClientPortalProvisioningService
     {
     }
 
+    /** First free username built from a person's name: riya.sharma, riya.sharma2, ... */
+    public function suggestUsername(string $name): string
+    {
+        $base = rtrim(substr(Str::slug($name, '.'), 0, 55), '.') ?: 'client';
+        if (strlen($base) < 3) {
+            $base .= '.client';
+        }
+
+        $username = $base;
+        for ($n = 2; User::query()->whereRaw('LOWER(username) = ?', [$username])->exists(); $n++) {
+            $username = $base.$n;
+        }
+
+        return $username;
+    }
+
     public function createUser(Customer $customer, array $data): User
     {
-        $email = Str::lower(trim($data['email']));
+        $username = Str::lower(trim($data['username']));
 
-        if (User::query()->whereRaw('LOWER(email) = ?', [$email])->exists()) {
+        if (User::query()->whereRaw('LOWER(username) = ?', [$username])->exists()) {
             throw ValidationException::withMessages([
-                'email' => 'A user with this email already exists.',
+                'username' => 'This username is already taken.',
             ]);
         }
 
@@ -33,11 +49,11 @@ final class ClientPortalProvisioningService
             ->where('guard_name', Rbac::GUARD)
             ->firstOrFail();
 
-        $user = DB::transaction(function () use ($customer, $data, $email, $role) {
+        $user = DB::transaction(function () use ($customer, $data, $username, $role) {
             $user = User::create([
                 'name' => trim($data['name']),
-                'email' => $email,
-                'password' => Str::random(64),
+                'username' => $username,
+                'password' => config('client_portal.default_password'),
                 'is_active' => true,
             ]);
 
@@ -51,7 +67,7 @@ final class ClientPortalProvisioningService
 
         AuditLogger::record('portal_user_created', 'client_reporting', $customer->getKey(), null, [
             'user_id' => $user->getKey(),
-            'email' => $user->email,
+            'username' => $user->username,
         ]);
 
         return $user;

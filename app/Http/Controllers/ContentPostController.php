@@ -379,11 +379,13 @@ class ContentPostController extends Controller
             'drive_link' => ['nullable', 'url', 'max:2048'],
         ]);
 
-        $post->update([
-            'drive_link' => filled($validated['drive_link'] ?? null) ? trim($validated['drive_link']) : null,
-        ]);
+        $link = filled($validated['drive_link'] ?? null) ? trim($validated['drive_link']) : null;
+        if ($post->brand) {
+            $post->brand->update(['drive_link' => $link]);
+        }
+        $post->update(['drive_link' => $link]);
 
-        $message = $post->drive_link ? 'Drive link saved.' : 'Drive link removed.';
+        $message = $link ? 'Project Google Drive link saved.' : 'Project Google Drive link removed.';
 
         if ($request->wantsJson()) {
             return response()->json([
@@ -536,14 +538,24 @@ class ContentPostController extends Controller
     {
         $this->authorize('publish', $post);
 
-        $request->validate([
-            'published_at'  => 'nullable|date',
-            'published_url' => 'nullable|url:http,https|max:255',
-            'live_url'      => 'nullable|url:http,https|max:255',
+        $scheduleIds = $post->platformSchedules()->pluck('id')->all();
+        $rules = [
+            'published_at'    => 'nullable|date',
+            'published_url'   => 'nullable|url:http,https|max:255',
+            'live_url'        => 'nullable|url:http,https|max:255',
             'platform_urls'   => 'nullable|array',
             'platform_urls.*' => 'nullable|url:http,https|max:255',
-            'notes'         => 'nullable|string|max:1000',
-        ]);
+            'notes'           => 'nullable|string|max:1000',
+        ];
+        if (! empty($scheduleIds)) {
+            $rules['platform_urls'] = 'required|array';
+            foreach ($scheduleIds as $scheduleId) {
+                $rules["platform_urls.{$scheduleId}"] = 'required|url:http,https|max:255';
+            }
+        } elseif (! $request->filled('published_url') && ! $request->filled('live_url')) {
+            $rules['live_url'] = 'required|url:http,https|max:255';
+        }
+        $request->validate($rules);
 
         $publishedUrl = $request->input('published_url') ?? $request->input('live_url');
 

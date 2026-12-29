@@ -140,6 +140,14 @@ class TaskController extends Controller
             $query->where('project_id', $request->input('project_id'));
         }
 
+        // Filter: due date range (either end may be left open; anything that is not a date is ignored)
+        foreach (['due_from' => '>=', 'due_to' => '<='] as $key => $operator) {
+            $date = (string) $request->input($key);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+                $query->whereDate('due_date', $operator, $date);
+            }
+        }
+
         // Non-admin visibility guard: own department OR directly assigned / created / sub-task assignee
         $applyNonAdminVisibility = function ($q) use ($userDept, $user) {
             if ($userDept !== '') {
@@ -225,7 +233,8 @@ class TaskController extends Controller
 
         // Per-page pagination
         $perPage = (int) $request->input('per_page', 10);
-        if (! in_array($perPage, [10, 15, 25, 50, 100], true)) {
+        // "Show more" asks for a longer first page, in fives, up to 1000.
+        if (! in_array($perPage, [10, 15, 25, 50, 100], true) && ! ($perPage > 10 && $perPage <= 1000 && $perPage % 5 === 0)) {
             $perPage = 10;
         }
 

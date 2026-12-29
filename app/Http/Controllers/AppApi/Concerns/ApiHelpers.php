@@ -53,7 +53,9 @@ trait ApiHelpers
         $payload = [
             'id' => $user->id,
             'name' => $user->name,
-            'email' => $user->email,
+            'username' => $user->username,
+            // The apps expect a string here; username-only clients have no email.
+            'email' => $user->email ?? '',
             'avatar_url' => $user->avatar_url,
             'designation' => $user->designation,
             'department' => $user->department,

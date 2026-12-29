@@ -305,6 +305,32 @@ class Project extends Model
         };
     }
 
+    public const DUPLICATE_MESSAGE = 'This client already has a project with this name in this department. Use a different name.';
+
+    /**
+     * Whether another live project has this name for the same client and department.
+     * Archived projects do not count, so an old name can be used again.
+     */
+    public static function nameTaken(string $title, ?int $customerId, ?string $clientName, ?string $department, ?int $ignoreId = null): bool
+    {
+        $normalize = fn (?string $value) => mb_strtolower(trim((string) $value));
+
+        $query = static::query()
+            ->where('status', '!=', 'archived')
+            ->whereRaw('LOWER(TRIM(title)) = ?', [$normalize($title)])
+            ->whereRaw("LOWER(TRIM(COALESCE(department, ''))) = ?", [$normalize($department)])
+            ->when($ignoreId, fn ($q) => $q->whereKeyNot($ignoreId));
+
+        if ($customerId !== null) {
+            $query->where('customer_id', $customerId);
+        } else {
+            $query->whereNull('customer_id')
+                ->whereRaw("LOWER(TRIM(COALESCE(client_name, ''))) = ?", [$normalize($clientName)]);
+        }
+
+        return $query->exists();
+    }
+
     /**
      * Scope projects visible to a given user based on role, department, client ownership, and project onboarding.
      * - Admins see all projects.

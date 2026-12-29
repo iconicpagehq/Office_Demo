@@ -219,6 +219,14 @@ return [
                 ],
 
                 [
+                    'label' => 'Brands',
+                    'icon' => 'M7 7h.01M7 3h5a2 2 0 011.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A2 2 0 013 12V7a4 4 0 014-4z',
+                    'url' => '/client-brands',
+                    'permission' => 'client_brands.view',
+                    'active' => [],
+                ],
+
+                [
                     'label' => 'Team',
                     'icon' => 'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z',
                     'route' => 'team.index',
@@ -340,13 +348,6 @@ return [
                     'route' => 'content.dashboard',
                     'permission' => 'content.view',
                     'active' => ['content.dashboard'],
-                ],
-                [
-                    'label' => 'Content Posts',
-                    'icon' => 'M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z',
-                    'route' => 'content.posts.index',
-                    'permission' => 'content.view',
-                    'active' => ['content.posts.*'],
                 ],
                 [
                     'label' => 'Client Approvals',

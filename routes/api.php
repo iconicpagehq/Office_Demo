@@ -164,10 +164,12 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
     // ---- Projects -----------------------------------------------------------
     Route::get('projects', [\App\Http\Controllers\ProjectController::class, 'index']);
     Route::post('projects', [\App\Http\Controllers\ProjectController::class, 'store']);
+    Route::get('projects/name-check', [\App\Http\Controllers\ProjectController::class, 'nameCheck']);
     Route::get('projects/{project}', [\App\Http\Controllers\ProjectController::class, 'show'])->whereNumber('project');
     Route::match(['put', 'patch'], 'projects/{project}', [\App\Http\Controllers\ProjectController::class, 'update'])->whereNumber('project');
     Route::delete('projects/{project}', [\App\Http\Controllers\ProjectController::class, 'destroy'])->whereNumber('project');
     Route::post('projects/{project}/deliver', [\App\Http\Controllers\ProjectController::class, 'toggleDelivered'])->whereNumber('project');
+    Route::post('projects/{project}/client-visibility', [\App\Http\Controllers\ProjectController::class, 'updateClientVisibility'])->whereNumber('project');
     Route::post('projects/{project}/client-update', [\App\Http\Controllers\ProjectController::class, 'updateClientUpdate'])->whereNumber('project');
     Route::post('projects/{project}/updates', [\App\Http\Controllers\ProjectController::class, 'storeUpdate'])->whereNumber('project');
     Route::delete('projects/{project}/updates/{update}', [\App\Http\Controllers\ProjectController::class, 'destroyUpdate'])->whereNumber('project')->whereNumber('update');
@@ -786,6 +788,7 @@ Route::middleware(['auth:sanctum', 'active', 'throttle:120,1'])->name('api.')->g
     Route::prefix('admin/client-reporting')->middleware('permission:client_reporting.manage')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\ClientReportingController::class, 'index']);
         Route::post('customers', [\App\Http\Controllers\Admin\ClientReportingController::class, 'storeCustomer']);
+        Route::get('username-suggestion', [\App\Http\Controllers\Admin\ClientReportingController::class, 'suggestUsername']);
         Route::get('customers/{customer}', [\App\Http\Controllers\Admin\ClientReportingController::class, 'show'])
             ->whereNumber('customer');
         Route::patch('customers/{customer}/portal', [\App\Http\Controllers\Admin\ClientReportingController::class, 'updatePortal'])

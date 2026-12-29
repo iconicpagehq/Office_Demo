@@ -105,7 +105,7 @@ trait SerializesContent
         return $this->contentPostSummary($post) + [
             'needs_client_approval' => \App\Services\ContentApprovalLock::needsClient($post),
             'caption' => $post->caption,
-            'drive_link' => $post->drive_link,
+            'drive_link' => $post->brand?->drive_link ?? $post->drive_link,
             'hashtags' => $post->hashtags,
             'timezone' => $post->timezone,
             'scheduled_time' => optional($post->scheduled_at)->format('H:i'),
@@ -179,6 +179,7 @@ trait SerializesContent
             'name' => $brand->name,
             'slug' => $brand->slug,
             'website' => $brand->website,
+            'drive_link' => $brand->drive_link,
             'industry' => $brand->industry,
             'description' => $brand->description,
             'color' => $brand->color,

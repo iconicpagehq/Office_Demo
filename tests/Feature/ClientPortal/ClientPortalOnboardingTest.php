@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\ClientPortal;
 
+use Laravel\Sanctum\Sanctum;
 use App\Models\ClientProfile;
 
 class ClientPortalOnboardingTest extends ClientPortalTestCase
@@ -15,41 +16,29 @@ class ClientPortalOnboardingTest extends ClientPortalTestCase
             ->assertRedirect(route('portal.onboarding.show'));
     }
 
-    public function test_onboarding_page_renders_the_stepper_for_first_login(): void
+    public function test_first_login_gets_a_blank_onboarding_form(): void
     {
-        $customer = $this->customer();
-        $user = $this->portalUser([$customer], ['name' => 'Riya Sharma'], onboarded: false);
+        $user = $this->portalUser([$this->customer()], [], onboarded: false);
 
-        $this->actingAs($user)->get(route('portal.onboarding.show'))
-            ->assertOk()
-            ->assertSee('Welcome, Riya')
-            ->assertSee('About you')
-            ->assertSee('Business profile')
-            ->assertSee('Goals & budget')
-            ->assertSee('Brand & market')
-            ->assertSee('Communication & review')
-            ->assertSee('Type of business')
-            ->assertSee('Business details')
-            ->assertSee('Marketing objectives')
-            ->assertSee('Top 3 priorities')
-            ->assertSee('Marketing services required')
-            ->assertSee('Continue')
-            ->assertSee('Finish setup');
+        Sanctum::actingAs($user);
+        $this->getJson('/api/v1/client/onboarding')->assertOk()
+            ->assertJsonPath('data.completed', false)
+            ->assertJsonPath('data.current_step', 0)
+            ->assertJsonPath('data.profile', null);
+        $this->getJson('/api/v1/client/overview')->assertForbidden();
     }
 
-    public function test_onboarding_page_offers_every_business_type(): void
+    public function test_onboarding_form_offers_every_business_type(): void
     {
-        $customer = $this->customer();
-        $user = $this->portalUser([$customer], [], onboarded: false);
+        $user = $this->portalUser([$this->customer()], [], onboarded: false);
 
-        $response = $this->actingAs($user)->get(route('portal.onboarding.show'))->assertOk();
+        Sanctum::actingAs($user);
+        $response = $this->getJson('/api/v1/client/onboarding')->assertOk();
 
-        $response->assertSee('name="business_type"', false);
-
-        foreach (config('client_onboarding.business_types') as $key => $type) {
-            $response->assertSee($type['label']);
-            $response->assertSee('value="' . $key . '"', false);
-        }
+        $this->assertSame(
+            array_keys(config('client_onboarding.business_types')),
+            array_keys($response->json('data.business_types'))
+        );
     }
 
     public function test_onboarding_requires_the_essential_fields(): void
@@ -93,7 +82,8 @@ class ClientPortalOnboardingTest extends ClientPortalTestCase
         $this->assertSame('25k_50k', $answers['monthly_budget']);
         $this->assertSame('Acme Team', $answers['primary_contact']);
 
-        $this->actingAs($user)->get(route('portal.dashboard'))->assertOk();
+        Sanctum::actingAs($user->fresh());
+        $this->getJson('/api/v1/client/overview')->assertOk();
     }
 
     public function test_business_type_questions_are_validated_and_stored(): void
@@ -220,20 +210,16 @@ class ClientPortalOnboardingTest extends ClientPortalTestCase
         $user = $this->portalUser([$customer]);
         $oldCompletedAt = $user->clientProfile->completed_at;
 
-        $this->actingAs($user)->get(route('portal.settings.edit'))
-            ->assertOk()
-            ->assertSee('Profile settings')
-            ->assertSee('Save changes');
+        Sanctum::actingAs($user);
+        $this->getJson('/api/v1/client/onboarding')->assertOk()->assertJsonPath('data.completed', true);
 
-        $this->actingAs($user)->put(route('portal.settings.update'), $this->payload([
+        $this->putJson('/api/v1/client/profile', $this->payload([
             'name' => 'Riya S. Sharma',
             'phone' => '+91 90000 11111',
             'company_name' => 'Acme Holdings',
             'preferred_contact' => 'whatsapp',
             'business_type' => 'local',
-        ]))
-            ->assertRedirect(route('portal.settings.edit'))
-            ->assertSessionHas('success');
+        ]))->assertOk();
 
         $profile = $user->fresh()->clientProfile;
         $this->assertSame('+91 90000 11111', $profile->phone);

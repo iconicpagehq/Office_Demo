@@ -31,8 +31,8 @@ class LocalTestClientSeeder extends Seeder
             ['name' => 'Test Cafe', 'company' => 'Test Cafe', 'status' => 'active', 'portal_enabled' => true, 'created_by' => $creatorId],
         );
 
-        $user = User::where('email', self::EMAIL)->first()
-            ?? app(ClientPortalProvisioningService::class)->createUser($customer, ['name' => 'Test Client', 'email' => self::EMAIL]);
+        $user = User::where('email', self::EMAIL)->orWhere('username', 'testclient')->first()
+            ?? app(ClientPortalProvisioningService::class)->createUser($customer, ['name' => 'Test Client', 'username' => 'testclient']);
 
         $customer->portalUsers()->syncWithoutDetaching([$user->getKey()]);
         $user->forceFill(['password' => bcrypt(self::PASSWORD), 'is_active' => true])->save();

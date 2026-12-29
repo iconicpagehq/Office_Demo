@@ -109,7 +109,7 @@ class ProjectController extends BaseApiController
                     'title' => $deliverable->title,
                     'description' => $deliverable->description,
                     'status' => $deliverable->status,
-                    'proof_url' => $deliverable->proof_url,
+                    'proof_url' => $this->withoutCredentials($deliverable->proof_url),
                     'due_date' => $deliverable->due_date?->toDateString(),
                     'approved_at' => $deliverable->approved_at?->toIso8601String(),
                 ])->values(),

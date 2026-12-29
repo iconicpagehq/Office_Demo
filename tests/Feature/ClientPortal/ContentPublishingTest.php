@@ -31,21 +31,28 @@ class ContentPublishingTest extends ClientPortalTestCase
         [$instagram, $facebook] = $post->platformSchedules()->orderBy('id')->get();
         Sanctum::actingAs($this->marketer());
 
+        // Every platform needs its link, so one on its own publishes nothing.
         $this->postJson("/api/content/posts/{$post->id}/publish", [
             'platform_urls' => [$instagram->id => 'https://instagram.com/p/1'],
-        ])->assertOk();
+        ])->assertUnprocessable()->assertJsonValidationErrors("platform_urls.{$facebook->id}");
+        $this->assertNull($instagram->refresh()->published_url);
+        $this->assertNull($post->refresh()->published_at);
+
+        $links = [
+            $instagram->id => 'https://instagram.com/p/1',
+            $facebook->id => 'https://facebook.com/p/2',
+        ];
+        $this->postJson("/api/content/posts/{$post->id}/publish", ['platform_urls' => $links])->assertOk();
         $this->assertSame('https://instagram.com/p/1', $instagram->refresh()->published_url);
-        $this->assertNull($facebook->refresh()->published_url);
+        $this->assertSame('https://facebook.com/p/2', $facebook->refresh()->published_url);
         $first = $post->refresh()->published_at;
 
-        // Adding the second link later keeps the first one and the publish time.
+        // Saving the links again keeps the publish time.
         $this->travel(1)->hours();
         $this->postJson("/api/content/posts/{$post->id}/publish", [
             'published_at' => '',
-            'platform_urls' => [$facebook->id => 'https://facebook.com/p/2'],
+            'platform_urls' => $links,
         ])->assertOk();
-        $this->assertSame('https://instagram.com/p/1', $instagram->refresh()->published_url);
-        $this->assertSame('https://facebook.com/p/2', $facebook->refresh()->published_url);
         $this->assertEquals($first, $post->refresh()->published_at);
     }
 
@@ -54,9 +61,10 @@ class ContentPublishingTest extends ClientPortalTestCase
         $post = $this->postOnTwoPlatforms();
         Sanctum::actingAs($this->marketer());
 
-        $this->postJson("/api/content/posts/{$post->id}/publish", ['live_url' => 'https://example.com/a'])->assertOk();
+        $this->postJson("/api/content/posts/{$post->id}/publish", ['live_url' => 'https://example.com/a'])
+            ->assertUnprocessable()->assertJsonValidationErrors('platform_urls');
 
-        $this->assertSame('https://example.com/a', $post->refresh()->published_url);
+        $this->assertNull($post->refresh()->published_url);
         $this->assertSame(0, $post->platformSchedules()->whereNotNull('published_url')->count());
     }
 

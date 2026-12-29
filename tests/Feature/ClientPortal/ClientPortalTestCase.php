@@ -40,6 +40,14 @@ abstract class ClientPortalTestCase extends RbacTestCase
 
             return $this;
         });
+
+        // The app API only marks responses private; it does not send the no-store
+        // set that the web portal routes do.
+        TestResponse::macro('assertCachedPrivately', function () {
+            \PHPUnit\Framework\Assert::assertStringContainsString('private', (string) $this->headers->get('Cache-Control'));
+
+            return $this;
+        });
     }
 
     protected function customer(array $attributes = []): Customer

@@ -47,6 +47,11 @@ final class Navigation
                 || ($user->isSales() && $user->can('customers.view'));
         }
 
+        // Brands (client drill-down) is an admin screen only.
+        if ($permission === 'client_brands.view') {
+            return $user->isAdmin();
+        }
+
         // The assistant reads every module, so it is admin only and has no
         // permission that could be ticked on for another role.
         if ($permission === 'assistant.use') {

@@ -83,6 +83,8 @@ class AppApiTest extends ClientPortalTestCase
             'company_name' => 'Portal Client Co',
             'billing_email' => 'billing@example.com',
             'preferred_contact' => 'email',
+            'instagram' => 'https://instagram.com/portalclient',
+            'facebook' => 'https://facebook.com/portalclient',
             'description' => 'We sell things locally.',
             'products_services' => 'Retail goods',
             'ideal_customers' => 'Neighbourhood shoppers',

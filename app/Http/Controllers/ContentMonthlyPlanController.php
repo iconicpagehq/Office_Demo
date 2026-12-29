@@ -73,7 +73,7 @@ class ContentMonthlyPlanController extends Controller
         $brand = Brand::findOrFail($request->integer('brand_id'));
 
         $rows = $plans->monthPosts($brand, $this->month($request))
-            ->with('platformSchedules')
+            ->with(['platformSchedules', 'approvals'])
             ->orderBy('scheduled_at')
             ->orderBy('id')
             ->get()
@@ -84,6 +84,9 @@ class ContentMonthlyPlanController extends Controller
                 'caption' => $post->caption,
                 'hashtags' => $post->hashtags,
                 'internal_notes' => $post->internal_notes,
+                'change_comment' => $post->status === 'changes_requested'
+                    ? $post->approvals->where('action', 'changes_requested')->sortByDesc('id')->first()?->comment
+                    : null,
                 'drive_link' => $post->drive_link,
                 'post_type' => $post->post_type,
                 'status' => $post->status,

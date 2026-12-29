@@ -11,7 +11,9 @@ use App\Models\Invoice;
 use App\Models\InvoicePayment;
 use App\Models\Project;
 use App\Services\ClientPortalQueryService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 class OverviewController extends BaseApiController
 {
@@ -78,6 +80,10 @@ class OverviewController extends BaseApiController
         return $this->sendResponse([
             'customers' => $customers,
             'selected_customer_id' => $customerId,
+            'services' => [
+                'website' => $this->websiteProgress($recentProjects, $projects->count()),
+                'social' => $this->socialProgress($socialQuery, $awaitingCount),
+            ],
             'projects' => [
                 'count' => $projects->count(),
                 'average_progress' => $averageProgress,
@@ -98,5 +104,60 @@ class OverviewController extends BaseApiController
                 'recent' => $recentInvoices->map(fn (Invoice $invoice) => $this->invoicePayload($invoice))->values(),
             ],
         ], 'Dashboard loaded.');
+    }
+
+    /** The open project updated most recently, or the latest one when none is open. */
+    private function websiteProgress(Collection $recentProjects, int $projectCount): ?array
+    {
+        $project = $recentProjects->first(fn (Project $project) => ! in_array($project->status, ['completed', 'cancelled'], true))
+            ?? $recentProjects->first();
+
+        if ($project === null) {
+            return null;
+        }
+
+        $milestone = $project->milestones()
+            ->where('status', '!=', 'completed')
+            ->orderByRaw('due_date IS NULL')
+            ->orderBy('due_date')
+            ->orderBy('id')
+            ->first(['id', 'title', 'due_date']);
+
+        return [
+            'project' => $this->projectPayload($project),
+            'project_count' => $projectCount,
+            'next_milestone' => $milestone === null ? null : [
+                'title' => $milestone->title,
+                'due_date' => $milestone->due_date?->toDateString(),
+            ],
+        ];
+    }
+
+    /** This calendar month's posts, counting only what the client is allowed to see. */
+    private function socialProgress(Builder $socialQuery, int $awaitingCount): ?array
+    {
+        if (! (clone $socialQuery)->exists()) {
+            return null;
+        }
+
+        $thisMonth = (clone $socialQuery)->whereRaw(
+            'COALESCE(content_posts.published_at, content_posts.scheduled_at) BETWEEN ? AND ?',
+            [now()->startOfMonth()->toDateTimeString(), now()->endOfMonth()->toDateTimeString()]
+        );
+
+        $next = (clone $socialQuery)
+            ->reorder()
+            ->where('content_posts.status', 'scheduled')
+            ->where('content_posts.scheduled_at', '>=', now())
+            ->orderBy('content_posts.scheduled_at')
+            ->first();
+
+        return [
+            'month' => now()->format('Y-m'),
+            'total' => (clone $thisMonth)->count(),
+            'published' => (clone $thisMonth)->where('content_posts.status', 'published')->count(),
+            'next_post_at' => $this->iso($next?->scheduled_at),
+            'awaiting_approval' => $awaitingCount,
+        ];
     }
 }

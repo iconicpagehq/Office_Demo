@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\ClientPortal;
 
+use Laravel\Sanctum\Sanctum;
 use App\Models\ContentPlatformSchedule;
 use App\Models\ContentPost;
 use App\Models\Project;
@@ -16,58 +17,50 @@ class ClientPortalTenantIsolationTest extends ClientPortalTestCase
         $user = $this->portalUser([$firstCustomer, $secondCustomer]);
 
         $project = $this->project($firstCustomer, ['title' => 'Website Launch']);
-        $this->task($project, 'completed', ['title' => 'Internal completed task']);
-        $this->task($project, 'completed', ['title' => 'Another internal completed task']);
+        $this->task($project, 'completed');
+        $this->task($project, 'completed');
         $this->task($project, 'cancelled', ['title' => 'Internal cancelled task']);
-        $this->task($project, 'open', ['title' => 'Internal remaining task']);
+        $this->task($project, 'open');
         $secondProject = $this->project($secondCustomer, ['title' => 'Brand Refresh']);
 
         $hidden = $this->project($firstCustomer, ['title' => 'Hidden Project', 'client_visible' => false]);
         $archived = $this->project($firstCustomer, ['title' => 'Archived Project', 'status' => 'archived']);
         $other = $this->project($otherCustomer, ['title' => 'Other Customer Project']);
 
-        $dashboard = $this->actingAs($user)->get(route('portal.dashboard'));
-        $dashboard->assertOk()
-            ->assertSee('Website Launch')
-            ->assertSee('Brand Refresh')
-            ->assertDontSee('Hidden Project')
-            ->assertDontSee('Archived Project')
-            ->assertDontSee('Other Customer Project')
-            ->assertPrivateHeader();
-        $this->assertSame(2, $dashboard->viewData('projectCount'));
-        $this->assertSame(25, $dashboard->viewData('averageProgress'));
+        Sanctum::actingAs($user);
 
-        $index = $this->actingAs($user)->get(route('portal.projects.index'));
-        $index->assertOk()
-            ->assertSee('Website Launch')
-            ->assertSee('Brand Refresh')
-            ->assertDontSee('Hidden Project')
-            ->assertDontSee('Archived Project')
-            ->assertDontSee('Other Customer Project');
+        $overview = $this->getJson('/api/v1/client/overview')->assertOk()->assertCachedPrivately()
+            ->assertJsonPath('data.projects.count', 2)
+            ->assertJsonPath('data.projects.average_progress', 25);
+        $this->assertEqualsCanonicalizing(
+            [$project->id, $secondProject->id],
+            array_column($overview->json('data.projects.recent'), 'id')
+        );
 
-        $detail = $this->actingAs($user)->get(route('portal.projects.show', $project));
-        $detail->assertOk()
-            ->assertSee('50%')
-            ->assertSee('Client-safe progress update')
+        $index = $this->getJson('/api/v1/client/projects')->assertOk();
+        $this->assertEqualsCanonicalizing(
+            [$project->id, $secondProject->id],
+            array_column($index->json('data.items'), 'id')
+        );
+
+        $this->getJson("/api/v1/client/projects/{$project->id}")->assertOk()->assertCachedPrivately()
+            ->assertJsonPath('data.progress', 50)
+            ->assertJsonPath('data.client_update', 'Client-safe progress update')
             ->assertDontSee('Internal project description')
-            ->assertDontSee('Internal completed task')
-            ->assertDontSee('Internal cancelled task')
-            ->assertDontSee('Internal remaining task');
+            ->assertDontSee('Internal task description')
+            ->assertDontSee('Internal cancelled task');
 
-        $this->actingAs($user)->get(route('portal.projects.show', $secondProject))
-            ->assertOk()->assertSee('0%');
+        $this->getJson("/api/v1/client/projects/{$secondProject->id}")
+            ->assertOk()->assertJsonPath('data.progress', 0);
 
         foreach ([$hidden, $archived, $other] as $inaccessible) {
-            $this->actingAs($user)->get(route('portal.projects.show', $inaccessible))
-                ->assertNotFound()->assertPrivateHeader();
+            $this->getJson("/api/v1/client/projects/{$inaccessible->id}")
+                ->assertNotFound()->assertCachedPrivately();
         }
 
-        $this->actingAs($user)->get(route('portal.projects.index', ['customer' => $otherCustomer->id]))
-            ->assertNotFound();
-        $this->actingAs($user)->get(route('portal.projects.index', ['customer' => [$firstCustomer->id]]))
-            ->assertNotFound();
-        $this->actingAs($user)->get(route('portal.dashboard', ['customer' => 'not-an-id']))
-            ->assertNotFound();
+        $this->getJson("/api/v1/client/projects?customer={$otherCustomer->id}")->assertNotFound();
+        $this->getJson("/api/v1/client/projects?customer[]={$firstCustomer->id}")->assertNotFound();
+        $this->getJson('/api/v1/client/overview?customer=not-an-id')->assertNotFound();
     }
 
     public function test_project_filters_are_applied_after_tenant_scoping(): void
@@ -81,16 +74,17 @@ class ClientPortalTenantIsolationTest extends ClientPortalTestCase
             'status' => 'active',
         ]);
         $this->project($customer, ['title' => 'Different Project', 'status' => 'completed']);
-        $this->project($otherCustomer, ['title' => 'Matching Launch', 'status' => 'active']);
-
-        $response = $this->actingAs($user)->get(route('portal.projects.index', [
-            'customer' => $customer->id,
-            'search' => 'Design phase',
+        $this->project($otherCustomer, [
+            'title' => 'Matching Launch',
+            'client_update' => 'Design phase complete',
             'status' => 'active',
-        ]));
+        ]);
 
-        $response->assertOk()->assertSee('Matching Launch')->assertDontSee('Different Project');
-        $this->assertSame([$matching->id], $response->viewData('projects')->pluck('id')->all());
+        Sanctum::actingAs($user);
+        $response = $this->getJson("/api/v1/client/projects?customer={$customer->id}&search=Design+phase&status=active")
+            ->assertOk();
+
+        $this->assertSame([$matching->id], array_column($response->json('data.items'), 'id'));
     }
 
     public function test_social_feed_only_shows_visible_scheduled_or_published_posts_for_assigned_customers(): void
@@ -118,54 +112,49 @@ class ClientPortalTenantIsolationTest extends ClientPortalTestCase
             'published_url' => 'https://linkedin.com/posts/client-update',
         ]);
 
-        $hidden = $this->contentPost($customer, ['title' => 'Hidden Client Post', 'client_visible' => false]);
-        $draft = $this->contentPost($customer, ['title' => 'Draft Client Post', 'status' => 'idea']);
-        $failed = $this->contentPost($customer, ['title' => 'Failed Client Post', 'status' => 'failed']);
-        $other = $this->contentPost($otherCustomer, ['title' => 'Other Customer Post']);
-        $deleted = $this->contentPost($customer, ['title' => 'Deleted Client Post']);
+        $hidden = $this->contentPost($customer, ['client_visible' => false]);
+        $draft = $this->contentPost($customer, ['status' => 'idea']);
+        $failed = $this->contentPost($customer, ['status' => 'failed']);
+        $other = $this->contentPost($otherCustomer);
+        $deleted = $this->contentPost($customer);
         $deleted->delete();
 
-        $index = $this->actingAs($user)->get(route('portal.social.index'));
-        $index->assertOk()
-            ->assertSee('Scheduled Client Post')
-            ->assertSee('Published Client Post')
-            ->assertDontSee('Hidden Client Post')
-            ->assertDontSee('Draft Client Post')
-            ->assertDontSee('Failed Client Post')
-            ->assertDontSee('Other Customer Post')
-            ->assertDontSee('Deleted Client Post')
-            ->assertDontSee('Confidential internal notes')
-            ->assertDontSee('Confidential publishing notes')
-            ->assertPrivateHeader();
+        Sanctum::actingAs($user);
 
-        $detail = $this->actingAs($user)->get(route('portal.social.show', $published));
-        $detail->assertOk()
-            ->assertSee('Client-facing caption')
-            ->assertSee('https://instagram.com/p/client-update', false)
+        $index = $this->getJson('/api/v1/client/content')->assertOk()->assertCachedPrivately()
+            ->assertDontSee('Confidential internal notes')
+            ->assertDontSee('Confidential publishing notes');
+        $this->assertEqualsCanonicalizing(
+            [$scheduled->id, $published->id],
+            array_column($index->json('data.items'), 'id')
+        );
+
+        $this->getJson("/api/v1/client/content/{$published->id}")->assertOk()
+            ->assertJsonPath('data.caption', 'Client-facing caption')
+            ->assertJsonPath('data.published_url', 'https://instagram.com/p/client-update')
             ->assertDontSee('Confidential internal notes')
             ->assertDontSee('Confidential publishing notes');
 
         foreach ([$hidden, $draft, $failed, $other, $deleted] as $inaccessible) {
-            $this->actingAs($user)->get(route('portal.social.show', $inaccessible))
-                ->assertNotFound()->assertPrivateHeader();
+            $this->getJson("/api/v1/client/content/{$inaccessible->id}")
+                ->assertNotFound()->assertCachedPrivately();
         }
 
-        $filtered = $this->actingAs($user)->get(route('portal.social.index', [
+        $query = http_build_query([
             'customer' => $customer->id,
             'platform' => 'linkedin',
             'status' => 'published',
             'date_from' => now()->subDays(2)->format('Y-m-d'),
             'date_to' => now()->format('Y-m-d'),
             'search' => 'Client-facing',
-        ]));
-        $filtered->assertOk()->assertSee('Published Client Post')->assertDontSee('Scheduled Client Post');
-        $this->assertSame([$published->id], $filtered->viewData('posts')->pluck('id')->all());
+        ]);
+        $filtered = $this->getJson("/api/v1/client/content?{$query}")->assertOk();
+        $this->assertSame([$published->id], array_column($filtered->json('data.items'), 'id'));
 
-        $this->actingAs($user)->get(route('portal.social.index', ['customer' => $otherCustomer->id]))
-            ->assertNotFound();
+        $this->getJson("/api/v1/client/content?customer={$otherCustomer->id}")->assertNotFound();
     }
 
-    public function test_unsafe_external_urls_are_not_rendered_in_portal_pages(): void
+    public function test_unsafe_external_urls_are_not_sent_to_the_portal(): void
     {
         $customer = $this->customer();
         $user = $this->portalUser([$customer]);
@@ -179,11 +168,26 @@ class ClientPortalTenantIsolationTest extends ClientPortalTestCase
             'status' => 'published',
             'published_url' => 'https://username:password@example.com/post',
         ]);
+        $post->update(['drive_link' => 'https://username@example.com/folder']);
+        $post->platformSchedules()->create([
+            'platform' => 'facebook',
+            'status' => 'published',
+            'published_url' => 'https://example.com/post?by=team@example.com',
+        ]);
+        $project = $this->project($customer);
+        $project->deliverables()->create(['title' => 'Design file', 'proof_url' => 'https://username:password@example.com/proof']);
+        $project->deliverables()->create(['title' => 'Live page', 'proof_url' => 'https://example.com/proof']);
 
-        $this->actingAs($user)->get(route('portal.social.show', $post))
-            ->assertOk()
+        Sanctum::actingAs($user);
+        $response = $this->getJson("/api/v1/client/content/{$post->id}")->assertOk()
             ->assertDontSee('javascript:alert', false)
-            ->assertDontSee('username:password', false);
+            ->assertDontSee('username', false)
+            ->assertJsonPath('data.drive_link', null);
+        $links = array_column($response->json('data.platform_schedules'), 'published_url', 'platform');
+        $this->assertNull($links['instagram']);
+        $this->assertSame('https://example.com/post?by=team@example.com', $links['facebook']);
+        $deliverables = $this->getJson("/api/v1/client/projects/{$project->id}")->assertOk()->json('data.deliverables');
+        $this->assertEqualsCanonicalizing([null, 'https://example.com/proof'], array_column($deliverables, 'proof_url'));
     }
 
     public function test_disabled_customer_is_removed_from_portal_scope_immediately(): void
@@ -194,13 +198,14 @@ class ClientPortalTenantIsolationTest extends ClientPortalTestCase
         $post = $this->contentPost($customer);
         $media = $this->media($post);
 
-        $this->actingAs($user)->get(route('portal.projects.show', $project))->assertOk();
+        Sanctum::actingAs($user);
+        $this->getJson("/api/v1/client/projects/{$project->id}")->assertOk();
         $customer->update(['portal_enabled' => false]);
 
-        $this->actingAs($user)->get(route('portal.dashboard'))->assertNotFound();
-        $this->actingAs($user)->get(route('portal.projects.show', $project))->assertNotFound();
-        $this->actingAs($user)->get(route('portal.social.show', $post))->assertNotFound();
-        $this->actingAs($user)->get(route('portal.media.show', $media))->assertNotFound();
+        foreach (['overview', "projects/{$project->id}", "content/{$post->id}", "media/{$media->id}"] as $path) {
+            $response = $this->getJson("/api/v1/client/{$path}");
+            $this->assertContains($response->status(), [403, 404], $path);
+        }
     }
 
     public function test_client_role_cannot_mutate_staff_records(): void

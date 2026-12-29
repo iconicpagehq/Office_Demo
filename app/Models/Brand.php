@@ -20,6 +20,7 @@ class Brand extends Model
         'slug',
         'logo_path',
         'website',
+        'drive_link',
         'industry',
         'description',
         'color',

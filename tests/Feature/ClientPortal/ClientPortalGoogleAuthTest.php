@@ -170,27 +170,20 @@ class ClientPortalGoogleAuthTest extends ClientPortalTestCase
             ->assertPrivateHeader();
     }
 
-    public function test_staff_login_page_offers_staff_and_client_sign_in_choices(): void
+    public function test_the_app_is_told_google_sign_in_is_available_when_configured(): void
     {
-        $this->get(route('login'))
-            ->assertOk()
-            ->assertSee('How would you like to sign in?')
-            ->assertSee('Staff member')
-            ->assertSee('Client')
-            ->assertSee('Continue with Google')
-            ->assertSee(route('portal.auth.google.redirect'), false);
+        $this->getJson('/api/v1/auth/google/available')->assertOk()
+            ->assertJsonPath('data.available', true)
+            ->assertJsonPath('data.url', route('portal.auth.google.redirect', ['spa' => 1]));
     }
 
-    public function test_portal_login_offers_email_password_and_hides_google_when_unconfigured(): void
+    public function test_the_app_is_not_offered_google_sign_in_when_unconfigured(): void
     {
         config()->set('services.google.enabled', false);
 
-        $this->get(route('portal.login'))
-            ->assertOk()
-            ->assertSee('name="email"', false)
-            ->assertSee('name="password"', false)
-            ->assertSee('Google sign-in is currently unavailable')
-            ->assertDontSee(route('portal.auth.google.redirect'), false);
+        $this->getJson('/api/v1/auth/google/available')->assertOk()
+            ->assertJsonPath('data.available', false)
+            ->assertJsonPath('data.url', null);
     }
 
     public function test_client_reporting_role_contains_only_the_portal_view_permission(): void

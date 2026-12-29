@@ -231,8 +231,12 @@ class ProjectController extends Controller
         $overviewCounts['payment_booked'] = round($overviewCounts['payment_booked'], 2);
         $overviewCounts['pending'] = round($overviewCounts['pending'], 2);
 
-        $customers = $user->can('client_reporting.manage') || $canViewFinance
-            ? Customer::query()->forUser($user)->orderBy('name')->get(['id', 'name', 'company'])
+        // Admins and department heads link client projects, so they get every client's name.
+        $choosesType = $this->choosesProjectType($user);
+        $customers = $choosesType || $user->can('client_reporting.manage') || $canViewFinance
+            ? Customer::query()
+                ->when(! $choosesType, fn ($query) => $query->forUser($user))
+                ->orderBy('name')->get(['id', 'name', 'company'])
             : collect();
 
         $assignableEmployees = User::active()
@@ -257,6 +261,7 @@ class ProjectController extends Controller
                     'create' => $this->canCreateProject($user),
                     'finance' => $canViewFinance,
                     'manage_portal' => $user->can('client_reporting.manage'),
+                    'choose_type' => $choosesType,
                 ],
             ],
         ]);
@@ -484,6 +489,7 @@ class ProjectController extends Controller
             'client_update' => $project->client_update,
             'created_at' => optional($project->created_at)->toIso8601String(),
             'can_manage' => $project->canBeManagedBy($user),
+            'can_toggle_portal' => $this->canTogglePortal($user, $project),
         ];
 
         $paymentsPayload = [];
@@ -607,6 +613,20 @@ class ProjectController extends Controller
     }
 
     /**
+     * How many projects already use this name, so the form can warn. Never blocks saving.
+     */
+    public function nameCheck(Request $request)
+    {
+        abort_unless($this->canCreateProject($request->user()), 403, 'You do not have permission to create projects.');
+
+        $validated = $request->validate(['title' => 'required|string|max:150']);
+
+        return response()->json(['success' => true, 'data' => [
+            'matches' => Project::whereRaw('LOWER(TRIM(title)) = ?', [mb_strtolower(trim($validated['title']))])->count(),
+        ]]);
+    }
+
+    /**
      * Store a newly created project.
      */
     public function store(Request $request)
@@ -616,8 +636,17 @@ class ProjectController extends Controller
 
         $canManagePortal = $user->can('client_reporting.manage');
         $canViewFinance = $this->canViewFinance($user);
+        $choosesType = $this->choosesProjectType($user);
+        $projectType = $choosesType ? $request->input('project_type') : null;
+
+        // An in-house project belongs to no client, whatever else was filled in.
+        if ($projectType === 'inhouse') {
+            $request->merge(['customer_id' => null, 'client_name' => null]);
+            $request->request->remove('client_visible');
+        }
 
         $rules = [
+            'project_type' => 'nullable|in:inhouse,client',
             'title' => ['required', 'string', 'max:150', 'regex:/\p{L}/u'],
             'description' => 'nullable|string',
             'client_name' => 'nullable|string|max:150',
@@ -640,12 +669,19 @@ class ProjectController extends Controller
             $rules['customer_id'] = 'nullable|integer|exists:customers,id';
             $rules['client_visible'] = 'nullable|boolean';
             $rules['client_update'] = 'nullable|string|max:5000';
-        } elseif (! $canViewFinance && $request->hasAny(['customer_id', 'client_visible', 'client_update', 'client_updated_at'])) {
+        } elseif (! $canViewFinance && $request->hasAny($choosesType
+            ? ['client_visible', 'client_update', 'client_updated_at']
+            : ['customer_id', 'client_visible', 'client_update', 'client_updated_at'])) {
             abort(403, 'Client portal settings require client reporting access.');
+        }
+
+        if ($choosesType) {
+            $rules['customer_id'] = ($projectType === 'client' ? 'required' : 'nullable').'|integer|exists:customers,id';
         }
 
         $validated = $request->validate($rules, [
             'title.regex' => 'Project title must contain at least one letter and cannot be only numbers or special characters.',
+            'customer_id.required' => 'Select a client for a client project.',
         ]);
         $department = $user->isAdmin() ? ($validated['department'] ?? null) : $user->department;
         if (! $user->isAdmin() && $user->isSales() && ! empty($validated['lead_user_id'])) {
@@ -668,10 +704,10 @@ class ProjectController extends Controller
             'created_by' => $user->id,
         ];
 
-        if ($canManagePortal || $canViewFinance) {
+        if ($canManagePortal || $canViewFinance || $choosesType) {
             $customerId = $validated['customer_id'] ?? null;
             if ($customerId !== null) {
-                $customer = $user->isAdmin()
+                $customer = $user->isAdmin() || $choosesType
                     ? Customer::find($customerId)
                     : Customer::query()->forUser($user)->find($customerId);
                 if ($customer === null) {
@@ -699,28 +735,8 @@ class ProjectController extends Controller
             $attributes['client_visible'] = true;
         }
 
-        $normalizedTitle = mb_strtolower(trim((string) $attributes['title']));
-        $normalizedDesc = mb_strtolower(trim((string) ($attributes['description'] ?? '')));
-        $normalizedClient = mb_strtolower(trim((string) ($attributes['client_name'] ?? '')));
-        $dealValue = round((float) ($attributes['deal_value'] ?? 0), 2);
-        $resolvedCustomerId = $attributes['customer_id'] ?? null;
-
-        $duplicateQuery = Project::query()
-            ->whereRaw('LOWER(TRIM(title)) = ?', [$normalizedTitle])
-            ->whereRaw("LOWER(TRIM(COALESCE(description, ''))) = ?", [$normalizedDesc])
-            ->whereRaw('ROUND(COALESCE(deal_value, 0), 2) = ?', [$dealValue]);
-
-        if ($resolvedCustomerId !== null) {
-            $duplicateQuery->where('customer_id', $resolvedCustomerId);
-        } else {
-            $duplicateQuery->whereNull('customer_id')
-                ->whereRaw("LOWER(TRIM(COALESCE(client_name, ''))) = ?", [$normalizedClient]);
-        }
-
-        if ($duplicateQuery->exists()) {
-            throw ValidationException::withMessages([
-                'title' => 'A project with the same name, client, description, and deal value already exists.',
-            ]);
+        if (Project::nameTaken($attributes['title'], $attributes['customer_id'] ?? null, $attributes['client_name'], $attributes['department'])) {
+            throw ValidationException::withMessages(['title' => Project::DUPLICATE_MESSAGE]);
         }
 
         $project = Project::create($attributes);
@@ -840,12 +856,17 @@ class ProjectController extends Controller
 
         if ($canManagePortal) {
             $customerId = $validated['customer_id'] ?? $project->customer_id;
-            $clientVisible = $request->boolean('client_visible');
+            // A request that leaves these out keeps what is saved.
+            $clientVisible = $request->has('client_visible') && $this->canTogglePortal($user, $project)
+                ? $request->boolean('client_visible')
+                : $customerId !== null && $project->client_visible;
             if ($clientVisible && $customerId === null) {
                 throw ValidationException::withMessages(['client_visible' => 'Select a customer before sharing this project in the client portal.']);
             }
 
-            $clientUpdate = trim((string) $request->input('client_update')) ?: null;
+            $clientUpdate = $request->has('client_update')
+                ? (trim((string) $request->input('client_update')) ?: null)
+                : $project->client_update;
             $clientUpdatedAt = $project->client_updated_at;
             if ($clientUpdate !== $project->client_update) {
                 $clientUpdatedAt = $clientUpdate !== null ? now() : null;
@@ -854,6 +875,19 @@ class ProjectController extends Controller
             $validated['client_visible'] = $clientVisible;
             $validated['client_update'] = $clientUpdate;
             $validated['client_updated_at'] = $clientUpdatedAt;
+        }
+
+        // Only a change of name, client or department is checked, so older duplicates can still be edited.
+        $identity = fn (Project $p) => [
+            mb_strtolower(trim((string) $p->title)),
+            (int) $p->customer_id,
+            mb_strtolower(trim((string) $p->client_name)),
+            mb_strtolower(trim((string) $p->department)),
+        ];
+        $next = (clone $project)->fill($validated);
+        if ($identity($next) !== $identity($project)
+            && Project::nameTaken($next->title, $next->customer_id ? (int) $next->customer_id : null, $next->client_name, $next->department, $project->id)) {
+            throw ValidationException::withMessages(['title' => Project::DUPLICATE_MESSAGE]);
         }
 
         $project->update($validated);
@@ -1286,6 +1320,18 @@ class ProjectController extends Controller
             || ($user->isSales() && $user->can('customers.edit'));
     }
 
+    /** Who is asked whether a new project is in-house or for a client. */
+    private function choosesProjectType(User $user): bool
+    {
+        return $user->isAdmin() || $user->isDepartmentHead();
+    }
+
+    /** Admins, and a department head for a project they manage. */
+    private function canTogglePortal(User $user, Project $project): bool
+    {
+        return $user->isAdmin() || ($user->isDepartmentHead() && $project->canBeManagedBy($user));
+    }
+
     private function canViewFinance(User $user): bool
     {
         return $user->isAdmin() || $user->can('invoices.view');
@@ -1355,6 +1401,31 @@ class ProjectController extends Controller
             ->sortBy(fn ($m) => ($m['role'] === 'lead' ? '0_' : '1_') . strtolower((string) $m['name']))
             ->values()
             ->all();
+    }
+
+    /** The "Show on client portal" switch on the project page. */
+    public function updateClientVisibility(Request $request, Project $project)
+    {
+        $user = $request->user();
+        abort_unless($this->canTogglePortal($user, $project), 403, 'Only an admin or the department head can change portal visibility.');
+
+        $visible = (bool) $request->validate(['client_visible' => ['required', 'boolean']])['client_visible'];
+        if ($visible && $project->customer_id === null) {
+            throw ValidationException::withMessages(['client_visible' => 'Select a customer before sharing this project in the client portal.']);
+        }
+
+        $old = (bool) $project->client_visible;
+        $project->update(['client_visible' => $visible]);
+
+        if ($old !== $visible) {
+            AuditLogger::record('project_client_portal_updated', 'projects', $project->getKey(), ['client_visible' => $old], ['client_visible' => $visible]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $visible ? 'Project is now shown on the client portal.' : 'Project is now hidden from the client portal.',
+            'data' => ['client_visible' => $visible],
+        ]);
     }
 
     /**

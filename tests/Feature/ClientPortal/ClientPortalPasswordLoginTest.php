@@ -65,34 +65,49 @@ class ClientPortalPasswordLoginTest extends ClientPortalTestCase
         $this->assertGuest();
     }
 
-    public function test_failed_client_login_reopens_the_client_panel(): void
+    public function test_client_signs_in_with_username_and_no_email(): void
     {
-        $customer = $this->customer();
-        $this->portalUser([$customer], [
+        $this->portalUser([$this->customer()], [
+            'username' => 'acme.client',
+            'email' => null,
+            'password' => Hash::make('Client@12345'),
+        ]);
+
+        $this->postJson('/api/v1/auth/login', ['email' => 'Acme.Client', 'password' => 'Client@12345'])
+            ->assertOk()
+            ->assertJsonPath('data.role', 'client')
+            ->assertJsonPath('data.user.username', 'acme.client');
+
+        $this->post(route('login'), ['email' => 'acme.client', 'password' => 'Client@12345'])
+            ->assertRedirect(route('portal.dashboard'));
+    }
+
+    public function test_a_wrong_password_gets_no_token(): void
+    {
+        $this->portalUser([$this->customer()], [
             'email' => 'client@example.com',
             'password' => Hash::make('ClientPass123!'),
         ]);
 
-        $this->from(route('login'))
-            ->followingRedirects()
-            ->post(route('login'), [
-                'email' => 'client@example.com',
-                'password' => 'wrong-password',
-                'account_type' => 'client',
-            ])
-            ->assertOk()
-            ->assertSee('data-initial-choice="client"', false)
-            ->assertSee('The provided credentials do not match our records.');
+        $this->postJson('/api/v1/auth/login', ['email' => 'client@example.com', 'password' => 'wrong-password'])
+            ->assertUnauthorized()
+            ->assertJsonPath('message', 'The provided credentials do not match our records.')
+            ->assertJsonMissingPath('data.token');
+        $this->assertDatabaseCount('personal_access_tokens', 0);
     }
 
-    public function test_portal_login_page_offers_email_and_password(): void
+    public function test_client_signs_in_to_the_app_with_email_and_password(): void
     {
-        $this->get(route('portal.login'))
+        $this->portalUser([$this->customer()], [
+            'email' => 'client@example.com',
+            'password' => Hash::make('ClientPass123!'),
+        ]);
+
+        $response = $this->postJson('/api/v1/auth/login', ['email' => 'client@example.com', 'password' => 'ClientPass123!'])
             ->assertOk()
-            ->assertSee('portal_email', false)
-            ->assertSee('portal_password', false)
-            ->assertSee('name="account_type" value="client"', false)
-            ->assertSee(route('password.request'));
+            ->assertJsonPath('data.role', 'client')
+            ->assertJsonPath('data.onboarding_complete', true);
+        $this->assertNotEmpty($response->json('data.token'));
     }
 
     public function test_client_can_reset_password_with_email_otp(): void
