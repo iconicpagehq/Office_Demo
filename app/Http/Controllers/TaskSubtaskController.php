@@ -61,7 +61,10 @@ class TaskSubtaskController extends Controller
         $isTaskOwner = $task->assigned_to !== null && (int) $task->assigned_to === (int) $user->id;
         $isSubtaskAssignee = ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id) || $isTaskOwner;
 
-        if (! $canManageTask && ! $isSubtaskAssignee) {
+        // A department head may tick their own team's items on another department's task
+        $mayTick = $isSubtaskAssignee || \App\Services\TaskRules::canTickSubtask($user, $task, $subtask);
+
+        if (! $canManageTask && ! $mayTick) {
             abort(403, 'You do not have permission to update this sub-task.');
         }
 
@@ -71,7 +74,7 @@ class TaskSubtaskController extends Controller
             'assigned_to' => ['sometimes', 'nullable', 'exists:users,id'],
         ]);
 
-        if (array_key_exists('is_completed', $validated) && ! $canManageTask && ! $isSubtaskAssignee) {
+        if (array_key_exists('is_completed', $validated) && ! $canManageTask && ! $mayTick) {
             abort(403, 'You can only mark sub-tasks assigned to you as complete.');
         }
 
@@ -126,7 +129,7 @@ class TaskSubtaskController extends Controller
     {
         $assignee = $subtask->relationLoaded('assignee') ? $subtask->assignee : $subtask->assignee()->first(['id', 'name', 'avatar']);
         $user = request()->user();
-        $canToggle = $user && ($user->can('update', $subtask->task) || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id));
+        $canToggle = $user && \App\Services\TaskRules::canTickSubtask($user, $subtask->task, $subtask);
 
         return [
             'id' => $subtask->id,

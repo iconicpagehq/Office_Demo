@@ -1123,7 +1123,7 @@ class TaskController extends Controller
                     'avatar_url' => $subtask->assignee->avatar_url,
                 ] : null,
                 'is_completed' => (bool) $subtask->is_completed,
-                'can_toggle' => $currentUser && ($currentUser->can('update', $task) || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $currentUser->id)),
+                'can_toggle' => $currentUser && \App\Services\TaskRules::canTickSubtask($currentUser, $task, $subtask),
                 'sort_order' => (int) $subtask->sort_order,
             ])->values()->all();
         }

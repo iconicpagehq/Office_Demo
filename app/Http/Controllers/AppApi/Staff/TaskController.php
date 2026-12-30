@@ -302,7 +302,6 @@ class TaskController extends BaseApiController
 
     public function updateSubtask(Request $request, Task $task, TaskSubtask $subtask)
     {
-        $task = Task::query()->forUser($request->user()->id)->findOrFail($task->id);
         abort_unless((int) $subtask->task_id === (int) $task->id, 404);
 
         $validated = $request->validate([
@@ -310,13 +309,15 @@ class TaskController extends BaseApiController
             'is_completed' => 'sometimes|boolean',
         ]);
 
+        // Same rule as the web: whoever may edit the task (its department head
+        // included), the task owner, or the person the sub-task is given to.
         $user = $request->user();
-        $isDeptHeadOrAdmin = $user->isAdmin() || $user->isManager();
-        $isTaskOwner = $task->assigned_to !== null && (int) $task->assigned_to === (int) $user->id;
-        $isSubtaskAssignee = ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id) || $isTaskOwner;
-        if (array_key_exists('is_completed', $validated) && ! $isDeptHeadOrAdmin && ! $isSubtaskAssignee) {
-            abort(403, 'You can only mark sub-tasks assigned to you as complete.');
-        }
+        $canManageTask = $user->can('update', $task);
+        $isSubtaskAssignee = $subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id;
+        abort_unless($isSubtaskAssignee || \App\Services\TaskRules::canTickSubtask($user, $task, $subtask), 403, 'You can only mark sub-tasks assigned to you as complete.');
+
+        // Only someone who may edit the task can rename; a refused rename must not flip the tick
+        abort_if(! $canManageTask && isset($validated['title']), 403, 'Only the task owner or department head can rename a sub-task.');
 
         $subtask->update([
             'title' => $validated['title'] ?? $subtask->title,

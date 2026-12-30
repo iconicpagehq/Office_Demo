@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Task;
+use App\Models\TaskSubtask;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Gate;
@@ -56,6 +57,27 @@ class TaskRules
         }
 
         return $task->assignee && (int) $task->assignee->manager_id === (int) $user->id;
+    }
+
+    /**
+     * Who may tick or untick one checklist item: whoever may edit the task,
+     * the person the item is given to, or that person's own department head,
+     * even when the task itself belongs to another department.
+     */
+    public static function canTickSubtask(User $user, Task $task, TaskSubtask $subtask): bool
+    {
+        if ($user->can('update', $task) || (int) $subtask->assigned_to === (int) $user->id) {
+            return true;
+        }
+
+        $person = $subtask->assigned_to ? $subtask->assignee()->first() : null;
+
+        if (! $person || ! $user->isManager()) {
+            return false;
+        }
+
+        return (int) $person->manager_id === (int) $user->id
+            || ($person->department && strtolower((string) $person->department) === strtolower((string) $user->department));
     }
 
     /** Who may complete a task that requires review. */

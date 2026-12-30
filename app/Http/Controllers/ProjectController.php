@@ -448,7 +448,7 @@ class ProjectController extends Controller
                     'avatar_url' => $subtask->assignee->avatar_url,
                 ] : null,
                 'is_completed' => (bool) $subtask->is_completed,
-                'can_toggle' => $user->can('update', $t) || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id),
+                'can_toggle' => \App\Services\TaskRules::canTickSubtask($user, $t, $subtask),
                 'sort_order' => (int) $subtask->sort_order,
             ])->values(),
             'start_date' => optional($t->start_date)->toDateString(),

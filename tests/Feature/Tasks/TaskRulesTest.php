@@ -11,6 +11,7 @@ use App\Services\TaskOverdueService;
 use App\Services\TaskService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\Sanctum;
 use Illuminate\Validation\ValidationException;
 use Tests\Feature\Rbac\RbacTestCase;
 
@@ -209,5 +210,44 @@ class TaskRulesTest extends RbacTestCase
 
         $this->actingAs($boss)->postJson("/api/tasks/{$own->id}/delegate", ['assigned_to' => $peer->id])->assertSuccessful();
         $this->assertSame($peer->id, (int) $own->fresh()->assigned_to);
+    }
+
+    public function test_mobile_app_lets_the_department_head_tick_a_team_subtask(): void
+    {
+        $head = $this->person('manager');
+        $dev = $this->person();
+        $task = $this->task($dev, $dev);
+        $item = $task->subtasks()->create(['title' => 'One', 'assigned_to' => $dev->id]);
+        $task->subtasks()->create(['title' => 'Two', 'assigned_to' => $dev->id]);
+        $url = "/api/v1/staff/tasks/{$task->id}/subtasks/{$item->id}";
+
+        Sanctum::actingAs($this->person('manager', 'design'), ['*']);
+        $this->patchJson($url, ['is_completed' => true])->assertForbidden();
+
+        Sanctum::actingAs($this->person(), ['*']);
+        $this->patchJson($url, ['is_completed' => true])->assertForbidden();
+
+        Sanctum::actingAs($head, ['*']);
+        $this->patchJson($url, ['is_completed' => true])->assertOk();
+        $this->assertTrue((bool) $item->fresh()->is_completed);
+    }
+
+    public function test_head_can_tick_own_team_member_on_another_departments_task(): void
+    {
+        $head = $this->person('manager');
+        $dev = $this->person();
+        $dev->forceFill(['manager_id' => $head->id])->save();
+        $owner = $this->person('manager', 'design');
+        $task = $this->task($owner, $owner, ['department' => 'design']);
+        $theirs = $task->subtasks()->create(['title' => 'Team item', 'assigned_to' => $dev->id]);
+        $others = $task->subtasks()->create(['title' => 'Not theirs', 'assigned_to' => $owner->id]);
+        $base = "/api/tasks/{$task->id}/subtasks";
+
+        $this->actingAs($head)->patchJson("{$base}/{$others->id}", ['is_completed' => true])->assertForbidden();
+        $this->actingAs($head)->patchJson("{$base}/{$theirs->id}", ['is_completed' => true])->assertOk();
+        $this->assertTrue((bool) $theirs->fresh()->is_completed);
+        // Ticking is allowed; editing the other department's item is not
+        $this->actingAs($head)->patchJson("{$base}/{$theirs->id}", ['title' => 'Changed'])->assertOk();
+        $this->assertSame('Team item', $theirs->fresh()->title);
     }
 }
