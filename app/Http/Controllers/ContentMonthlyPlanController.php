@@ -88,9 +88,15 @@ class ContentMonthlyPlanController extends Controller
                     ? $post->approvals->where('action', 'changes_requested')->sortByDesc('id')->first()?->comment
                     : null,
                 'drive_link' => $post->drive_link,
+                'published_url' => $post->published_url,
                 'post_type' => $post->post_type,
                 'status' => $post->status,
                 'platforms' => $post->platformSchedules->pluck('platform')->unique()->values(),
+                'platform_schedules' => $post->platformSchedules->map(fn ($s) => [
+                    'id' => $s->id,
+                    'platform' => $s->platform,
+                    'published_url' => $s->published_url,
+                ])->values(),
             ]);
 
         return response()->json(['success' => true, 'data' => ['rows' => $rows]]);
@@ -151,8 +157,8 @@ class ContentMonthlyPlanController extends Controller
                     'post_type' => $row['post_type'] ?? 'single_image',
                     'drive_link' => $link,
                     'scheduled_at' => $row['date'] . ' 18:00',
-                    'status' => 'planned',
-                    'approval_required' => true,
+                    'status' => 'scheduled',
+                    'approval_required' => false,
                 ], $user, [], $row['platforms'] ?? []);
                 $added++;
             }

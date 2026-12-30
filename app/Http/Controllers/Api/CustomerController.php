@@ -356,6 +356,7 @@ class CustomerController extends BaseApiController
             'monthly_mrr' => isset($data['monthly_mrr']) ? (float) $data['monthly_mrr'] : 0,
             'created_by' => Auth::id(),
         ]);
+        app(\App\Services\ClientPortalProvisioningService::class)->ensureUser($customer);
 
         // Seed primary contact automatically from the customer record
         $customer->contacts()->create([

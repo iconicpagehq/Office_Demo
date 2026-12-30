@@ -82,6 +82,7 @@ class CustomerController extends BaseApiController
             'status' => $validated['status'] ?? 'active',
             'created_by' => $request->user()->id,
         ]);
+        app(\App\Services\ClientPortalProvisioningService::class)->ensureUser($customer);
 
         return $this->sendResponse($this->customerPayload($customer), 'Customer created.', 201);
     }

@@ -581,6 +581,7 @@ class ProjectController extends Controller
                     'abilities' => [
                         'create' => $user->can('create', Task::class) || $project->canBeManagedBy($user),
                         'manage' => $project->canBeManagedBy($user),
+                        'assign_others' => \App\Services\TaskRules::canAssignOthers($user),
                         'finance' => $canViewFinance,
                         'book_payment' => $this->canBookPayment($user),
                     ],

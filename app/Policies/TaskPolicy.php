@@ -21,6 +21,12 @@ class TaskPolicy extends BasePolicy
             return true;
         }
 
+        if (! $user->isManager()
+            && (int) $task->assigned_to !== (int) $user->id
+            && $task->activityLogs()->where('user_id', $user->id)->where('action', 'delegated')->exists()) {
+            return false;
+        }
+
         // Assignee or creator can always view
         if ((int) $task->assigned_to === (int) $user->id || (int) $task->assigned_by === (int) $user->id) {
             return true;
@@ -93,6 +99,10 @@ class TaskPolicy extends BasePolicy
     {
         if ($user->isAdmin()) {
             return true;
+        }
+
+        if (! \App\Services\TaskRules::canAssignOthers($user)) {
+            return false;
         }
 
         // Creator, current assignee, or their manager can delegate

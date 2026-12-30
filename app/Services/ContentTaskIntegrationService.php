@@ -35,6 +35,9 @@ class ContentTaskIntegrationService
 
             $assignedTo = ! empty($data['assigned_to']) ? (int) $data['assigned_to'] : $actor->id;
             $assignee = User::find($assignedTo);
+            if ($assignee) {
+                app(TaskService::class)->assertCanAssignTo($actor, $assignee);
+            }
 
             $brandName = $post->brand?->name ?? 'Brand';
             $title = ! empty($data['title']) ? trim($data['title']) : "[{$brandName}] {$workLabel}: {$post->title}";

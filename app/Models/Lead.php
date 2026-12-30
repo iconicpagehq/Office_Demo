@@ -365,6 +365,7 @@ class Lead extends Model
                     'created_by' => $actorId,
                     'assigned_to' => $this->assigned_to,
                 ]);
+                app(\App\Services\ClientPortalProvisioningService::class)->ensureUser($customer);
                 $created = true;
             }
 
@@ -443,6 +444,7 @@ class Lead extends Model
                         'created_by' => $actorId,
                         'assigned_to' => $this->assigned_to ?? $actorId,
                     ]);
+                    app(\App\Services\ClientPortalProvisioningService::class)->ensureUser($customer);
                     $customerCreated = true;
 
                     if ($contactPerson !== '') {

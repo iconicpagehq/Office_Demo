@@ -45,15 +45,15 @@ class TaskOverdueService
                 continue;
             }
 
+            // One alert per deadline: an alert sent before the current due date
+            // belongs to an earlier deadline, so it does not count.
             $alreadyNotified = DB::table('notifications')
                 ->where('notifiable_type', User::class)
                 ->where('notifiable_id', $assignee->id)
                 ->where('type', TaskOverdueNotification::class)
-                ->where(function ($q) use ($task) {
-                    $q->where('data', 'like', '%"task_id":' . $task->id . '%')
-                      ->orWhere('data', 'like', '%"task_id": "' . $task->id . '"%');
-                })
-                ->exists();
+                ->where('created_at', '>=', $task->due_date->copy()->addDay()->startOfDay())
+                ->pluck('data')
+                ->contains(fn ($data) => (int) (json_decode($data, true)['task_id'] ?? 0) === (int) $task->id);
 
             if (! $alreadyNotified) {
                 try {

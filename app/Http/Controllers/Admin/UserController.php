@@ -45,7 +45,10 @@ class UserController extends Controller
     {
         $this->authorizePermission('users.view');
 
-        $query = User::query()->with(['manager', 'roles'])->latest();
+        $query = User::query()
+            ->with(['manager', 'roles'])
+            ->whereDoesntHave('roles', fn ($q) => $q->where('name', Rbac::CLIENT_REPORTING_ROLE))
+            ->latest();
 
         if ($search = $request->string('search')->trim()->value()) {
             $query->where(function ($q) use ($search) {
@@ -71,7 +74,7 @@ class UserController extends Controller
 
         $users = $query->paginate(15)->withQueryString();
 
-        $roles = Role::orderBy('name')->get();
+        $roles = Role::where('name', '!=', Rbac::CLIENT_REPORTING_ROLE)->orderBy('name')->get();
 
         if ($request->wantsJson()) {
             return response()->json(['success' => true, 'data' => [

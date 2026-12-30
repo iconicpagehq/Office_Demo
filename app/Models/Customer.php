@@ -40,6 +40,13 @@ class Customer extends Model
         'monthly_mrr' => 'decimal:2',
     ];
 
+    protected static function booted(): void
+    {
+        static::saved(function (Customer $customer): void {
+            Brand::syncForCustomer($customer);
+        });
+    }
+
     /**
      * Get brands as a clean array of trimmed strings
      */

@@ -39,9 +39,12 @@ class AttendanceController extends Controller
             ->orderBy('name');
 
         // Managers only see their supervised team members; Admin and HR can view all departments and employees
-        if (! $request->user()->isAdmin() && ! $request->user()->isHr()) {
+        $scopeVisibleEmployees = function ($query) use ($request) {
+            if ($request->user()->isAdmin() || $request->user()->isHr()) {
+                return;
+            }
             $currentUser = $request->user();
-            $employeesQuery->where(function ($q) use ($currentUser) {
+            $query->where(function ($q) use ($currentUser) {
                 $q->where('manager_id', $currentUser->id);
                 if ($currentUser->department) {
                     $q->orWhere(function ($sub) use ($currentUser) {
@@ -50,7 +53,8 @@ class AttendanceController extends Controller
                     });
                 }
             });
-        }
+        };
+        $scopeVisibleEmployees($employeesQuery);
 
         if ($department) {
             $employeesQuery->where('department', $department);
@@ -83,11 +87,16 @@ class AttendanceController extends Controller
             });
         }
 
-        // Summary counts for this date
-        $allDateAttendances = Attendance::whereDate('date', $date)->get();
-        $totalActiveEmployees = User::active()
-            ->whereDoesntHave('roles', fn ($q) => $q->where('name', Rbac::ADMIN_ROLE))
-            ->count();
+        // Summary counts for this date (scoped to the user's visible employees)
+        $visibleEmployeesQuery = User::active()
+            ->whereDoesntHave('roles', fn ($q) => $q->where('name', Rbac::ADMIN_ROLE));
+        $scopeVisibleEmployees($visibleEmployeesQuery);
+        $visibleEmployeeIds = $visibleEmployeesQuery->pluck('id');
+
+        $allDateAttendances = Attendance::whereDate('date', $date)
+            ->whereIn('user_id', $visibleEmployeeIds)
+            ->get();
+        $totalActiveEmployees = $visibleEmployeeIds->count();
 
         $presentCount = $allDateAttendances->where('status', 'present')->count();
         $lateCount = $allDateAttendances->where('status', 'late')->count();

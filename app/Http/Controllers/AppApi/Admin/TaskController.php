@@ -194,6 +194,10 @@ class TaskController extends BaseApiController
             'assigned_to' => 'nullable|exists:users,id',
         ]);
 
+        if (! empty($validated['assigned_to'])) {
+            app(TaskService::class)->assertCanAssignTo($request->user(), \App\Models\User::findOrFail((int) $validated['assigned_to']));
+        }
+
         $nextOrder = ((int) $task->subtasks()->max('sort_order')) + 1;
         $attrs = [
             'title' => $validated['title'],
@@ -205,6 +209,7 @@ class TaskController extends BaseApiController
             $attrs['assigned_to'] = $defaultAssignee;
         }
         $subtask = $task->subtasks()->create($attrs);
+        app(TaskService::class)->syncChecklist($task, $request->user());
 
         return $this->sendResponse([
             'id' => $subtask->id,
@@ -226,10 +231,15 @@ class TaskController extends BaseApiController
 
         $subtask->update([
             'title' => $validated['title'] ?? $subtask->title,
+            // An empty request flips the tick; a rename leaves it alone
             'is_completed' => array_key_exists('is_completed', $validated)
                 ? (bool) $validated['is_completed']
-                : ! $subtask->is_completed,
+                : (isset($validated['title']) ? $subtask->is_completed : ! $subtask->is_completed),
         ]);
+
+        if ($subtask->wasChanged('is_completed')) {
+            app(TaskService::class)->syncChecklist($task, $request->user());
+        }
 
         return $this->sendResponse([
             'id' => $subtask->id,
@@ -245,6 +255,7 @@ class TaskController extends BaseApiController
         abort_unless((int) $subtask->task_id === (int) $task->id, 404);
 
         $subtask->delete();
+        app(TaskService::class)->syncChecklist($task, $request->user());
 
         return $this->sendResponse([], 'Subtask deleted.');
     }

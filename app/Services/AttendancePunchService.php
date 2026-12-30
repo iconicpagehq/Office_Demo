@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Gamification\Events\TaskVerified;
 use App\Models\Attendance;
 use App\Models\LeaveRequest;
 use App\Models\User;
@@ -50,6 +49,7 @@ class AttendancePunchService
                 $attendance->notes = $notes;
             }
             $attendance->save();
+            app(TaskService::class)->resumeTimers($user);
 
             return $attendance;
         }
@@ -62,6 +62,8 @@ class AttendancePunchService
             ->exists();
 
         $status = $settings->determinePunchInStatus($currentTime, $isOnLeave);
+
+        app(TaskService::class)->resumeTimers($user);
 
         return Attendance::create([
             'user_id' => $user->id,
@@ -136,20 +138,26 @@ class AttendancePunchService
                 $statusBefore = $task->status;
                 $isMarkedCompleted = in_array((string) $task->id, array_map('strval', $completedTaskIds), true);
 
-                if ($isMarkedCompleted) {
-                    $task->status = 'completed';
-                    if (! $task->completed_at) {
-                        $task->completed_at = Carbon::now();
-                    }
-                } elseif ($task->status === 'open') {
-                    $task->status = 'in_progress';
-                }
-                $task->save();
+                $taskService = app(\App\Services\TaskService::class);
 
-                if ($isMarkedCompleted && $statusBefore !== 'completed') {
-                    app(\App\Services\NotificationDispatcher::class)
-                        ->taskCompleted($task, $user);
-                    event(new TaskVerified($task));
+                if ($isMarkedCompleted && $task->status !== 'completed') {
+                    $allowed = TaskRules::TRANSITIONS[TaskRules::normalizeStatus($task->status)] ?? ['completed'];
+
+                    if ($task->review_required && ! TaskRules::canApprove($user, $task)) {
+                        // Ticked at punch-out, but someone else has to approve it
+                        if (! in_array($task->status, ['in_review', 'cancelled'], true)) {
+                            $taskService->submitForReview($task, $user, 'Submitted at punch-out');
+                        }
+                        $isMarkedCompleted = false;
+                    } elseif (in_array('completed', $allowed, true)) {
+                        $taskService->updateStatus($task, $user, 'completed', null, 'Completed at punch-out');
+                        $task->refresh();
+                    } else {
+                        $isMarkedCompleted = false;
+                    }
+                } elseif (! $isMarkedCompleted && $task->status === 'open') {
+                    $task->status = 'in_progress';
+                    $task->save();
                 }
 
                 \App\Models\TaskWorkLog::create([
@@ -176,6 +184,8 @@ class AttendancePunchService
                 $attendance->save();
             }
         }
+
+        app(TaskService::class)->pauseTimers($user, $currentTime);
 
         return $attendance;
     }

@@ -548,9 +548,10 @@ class ContentPostController extends Controller
             'notes'           => 'nullable|string|max:1000',
         ];
         if (! empty($scheduleIds)) {
-            $rules['platform_urls'] = 'required|array';
+            $isAlreadyLive = $post->status === 'published';
+            $rules['platform_urls'] = $isAlreadyLive ? 'nullable|array' : 'required|array';
             foreach ($scheduleIds as $scheduleId) {
-                $rules["platform_urls.{$scheduleId}"] = 'required|url:http,https|max:255';
+                $rules["platform_urls.{$scheduleId}"] = ($isAlreadyLive ? 'nullable' : 'required') . '|url:http,https|max:255';
             }
         } elseif (! $request->filled('published_url') && ! $request->filled('live_url')) {
             $rules['live_url'] = 'required|url:http,https|max:255';

@@ -191,7 +191,9 @@ class Task extends Model
 
         // The checklist drives the task status so the two never disagree:
         // ticking every item closes the task, unticking any reopens it.
-        if ($progress === 100 && ! $this->isCompleted() && $this->status !== 'cancelled') {
+        // A checklist never skips review, and never closes a task that was sent back.
+        if ($progress === 100 && ! $this->review_required
+            && ! in_array($this->status, ['completed', 'cancelled', 'rework', 'in_review'], true)) {
             $attributes['status'] = 'completed';
             $attributes['completed_at'] = $this->completed_at ?? now();
         } elseif ($progress < 100 && $this->isCompleted()) {

@@ -201,7 +201,7 @@ class DashboardController extends Controller
             )
             ->when(
                 $customerOwnerIds !== null,
-                fn ($q) => $q->whereIn('customers.created_by', $customerOwnerIds)
+                fn ($q) => $q->where(fn ($owned) => $owned->whereIn('customers.created_by', $customerOwnerIds)->orWhereIn('customers.assigned_to', $customerOwnerIds))
             )
             ->select(
                 'customers.id',

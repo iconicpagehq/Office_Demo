@@ -65,6 +65,42 @@ class Brand extends Model
     }
 
     /**
+     * Ensure every brand name listed on a customer has a matching Brand row.
+     */
+    public static function syncForCustomer(Customer $customer): void
+    {
+        $names = $customer->brands_list;
+        if (empty($names)) {
+            $fallback = trim((string) ($customer->company ?: $customer->name));
+            if ($fallback !== '' && $customer->brandsRelation()->doesntExist()) {
+                $names = [$fallback];
+            }
+        }
+
+        foreach ($names as $brandName) {
+            $existing = static::withTrashed()
+                ->where('customer_id', $customer->id)
+                ->whereRaw('LOWER(name) = ?', [mb_strtolower($brandName)])
+                ->first();
+
+            if ($existing) {
+                if ($existing->trashed()) {
+                    $existing->restore();
+                }
+                continue;
+            }
+
+            static::create([
+                'customer_id' => $customer->id,
+                'name' => $brandName,
+                'industry' => $customer->industry,
+                'is_active' => true,
+                'created_by' => $customer->created_by,
+            ]);
+        }
+    }
+
+    /**
      * The client (customer) owning this brand.
      */
     public function client(): BelongsTo

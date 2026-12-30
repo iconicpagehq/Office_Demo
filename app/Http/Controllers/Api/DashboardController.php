@@ -186,7 +186,7 @@ class DashboardController extends BaseApiController
             $overdueInvoices = (float) DB::table('invoices')
                 ->leftJoinSub($paidByInvoiceSub, 'p', fn ($join) => $join->on('p.invoice_id', '=', 'invoices.id'))
                 ->whereDate('invoices.due_date', '<', $todayDate)
-                ->whereNotIn('invoices.status', ['paid', 'cancelled'])
+                ->whereNotIn('invoices.status', ['paid', 'cancelled', 'draft'])
                 ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
                 ->selectRaw('COALESCE(SUM('.\App\Support\MonthExpression::greatest(
                     'invoices.total_amount - COALESCE(p.paid_amount, 0)',
@@ -197,9 +197,9 @@ class DashboardController extends BaseApiController
             $invAgg = Invoice::query()
                 ->applyDataScope($user, 'invoices')
                 ->selectRaw(
-                    'SUM(CASE WHEN status != \'cancelled\' THEN total_amount ELSE 0 END) as total_amt, ' .
+                    'SUM(CASE WHEN status NOT IN (\'cancelled\', \'draft\') THEN total_amount ELSE 0 END) as total_amt, ' .
                     'SUM(CASE WHEN status IN (\'sent\', \'partial\') THEN total_amount ELSE 0 END) as pending_amt, ' .
-                    'SUM(CASE WHEN status != \'cancelled\' THEN 1 ELSE 0 END) as non_cancelled_cnt, ' .
+                    'SUM(CASE WHEN status NOT IN (\'cancelled\', \'draft\') THEN 1 ELSE 0 END) as non_cancelled_cnt, ' .
                     'SUM(CASE WHEN status = \'draft\' THEN 1 ELSE 0 END) as draft_cnt, ' .
                     'SUM(CASE WHEN status = \'sent\' THEN 1 ELSE 0 END) as sent_cnt, ' .
                     'SUM(CASE WHEN status = \'partial\' THEN 1 ELSE 0 END) as partial_cnt, ' .
@@ -253,7 +253,7 @@ class DashboardController extends BaseApiController
                     ->join('customers', 'customers.id', '=', 'invoices.customer_id')
                     ->whereNotIn('invoices.status', ['cancelled'])
                     ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds))
-                    ->when($customerOwnerIds !== null, fn ($q) => $q->whereIn('customers.created_by', $customerOwnerIds))
+                    ->when($customerOwnerIds !== null, fn ($q) => $q->where(fn ($owned) => $owned->whereIn('customers.created_by', $customerOwnerIds)->orWhereIn('customers.assigned_to', $customerOwnerIds)))
                     ->select('customers.id', 'customers.name', 'customers.email', 'customers.company', DB::raw('SUM(invoice_payments.amount) as total_paid'))
                     ->groupBy('customers.id', 'customers.name', 'customers.email', 'customers.company')
                     ->orderByDesc('total_paid')
@@ -934,7 +934,7 @@ class DashboardController extends BaseApiController
             $query = DB::table('invoices')
                 ->leftJoinSub($paidSub, 'p', fn ($join) => $join->on('p.invoice_id', '=', 'invoices.id'))
                 ->leftJoin('customers', 'customers.id', '=', 'invoices.customer_id')
-                ->whereNotIn('invoices.status', ['cancelled'])
+                ->whereNotIn('invoices.status', ['cancelled', 'draft'])
                 ->when($invoiceOwnerIds !== null, fn ($q) => $q->whereIn('invoices.created_by', $invoiceOwnerIds));
 
             if ($metric === 'outstanding' || $metric === 'overdue') {

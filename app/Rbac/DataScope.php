@@ -224,6 +224,20 @@ final class DataScope
             });
         }
 
+        // A customer belongs to whoever created it and to the person assigned to it.
+        if ($module === 'customers') {
+            if ($user === null) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            $ids = $scope === self::TEAM ? self::teamIds($user) : [$user->id];
+
+            return $query->where(function ($q) use ($ids) {
+                $q->whereIn('customers.created_by', $ids)
+                    ->orWhereIn('customers.assigned_to', $ids);
+            });
+        }
+
         // Qualify the column so joins cannot make it ambiguous.
         $qualified = $query->getModel()->qualifyColumn($column);
 
@@ -293,6 +307,14 @@ final class DataScope
             }
 
             return false;
+        }
+
+        if ($module === 'customers') {
+            $ids = $scope === self::TEAM ? self::teamIds($user) : [$user->id];
+            $ids = array_map('intval', $ids);
+
+            return in_array((int) $record->created_by, $ids, true)
+                || in_array((int) $record->assigned_to, $ids, true);
         }
 
         $ownerId = $record->getAttribute($column);

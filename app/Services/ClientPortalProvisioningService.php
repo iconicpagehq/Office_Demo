@@ -34,6 +34,30 @@ final class ClientPortalProvisioningService
         return $username;
     }
 
+    /**
+     * Give a customer their default portal user if they have none. The username
+     * comes from the customer's name. They can only sign in while the
+     * customer's portal is enabled.
+     */
+    public function ensureUser(Customer $customer): ?User
+    {
+        $roleExists = Role::query()
+            ->where('name', Rbac::CLIENT_REPORTING_ROLE)
+            ->where('guard_name', Rbac::GUARD)
+            ->exists();
+
+        if (! $roleExists || $customer->portalUsers()->exists()) {
+            return null;
+        }
+
+        $name = trim((string) $customer->name) ?: 'Client';
+
+        return $this->createUser($customer, [
+            'name' => $name,
+            'username' => $this->suggestUsername($name),
+        ]);
+    }
+
     public function createUser(Customer $customer, array $data): User
     {
         $username = Str::lower(trim($data['username']));

@@ -46,7 +46,8 @@ class BrandController extends Controller
             });
         }
 
-        $brands = $query->latest('id')->paginate(15)->withQueryString();
+        $perPage = min(max($request->integer('per_page', 15), 1), 100);
+        $brands = $query->latest('id')->paginate($perPage)->withQueryString();
         $clients = Customer::orderBy('name')->get(['id', 'name', 'company']);
 
         if ($request->wantsJson()) {

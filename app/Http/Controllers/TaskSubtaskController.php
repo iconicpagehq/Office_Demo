@@ -40,7 +40,7 @@ class TaskSubtaskController extends Controller
             'sort_order' => (int) $task->subtasks()->max('sort_order') + 1,
         ]);
 
-        $task->syncProgressFromSubtasks();
+        app(TaskService::class)->syncChecklist($task, $request->user());
 
         return response()->json([
             'success' => true,
@@ -57,8 +57,7 @@ class TaskSubtaskController extends Controller
         abort_unless((int) $subtask->task_id === (int) $task->id, 404);
 
         $user = $request->user();
-        $isDeptHeadOrAdmin = $user->isAdmin() || $user->isManager();
-        $canManageTask = $isDeptHeadOrAdmin || $user->can('update', $task);
+        $canManageTask = $user->can('update', $task);
         $isTaskOwner = $task->assigned_to !== null && (int) $task->assigned_to === (int) $user->id;
         $isSubtaskAssignee = ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id) || $isTaskOwner;
 
@@ -72,7 +71,7 @@ class TaskSubtaskController extends Controller
             'assigned_to' => ['sometimes', 'nullable', 'exists:users,id'],
         ]);
 
-        if (array_key_exists('is_completed', $validated) && ! $isDeptHeadOrAdmin && ! $isSubtaskAssignee) {
+        if (array_key_exists('is_completed', $validated) && ! $canManageTask && ! $isSubtaskAssignee) {
             abort(403, 'You can only mark sub-tasks assigned to you as complete.');
         }
 
@@ -93,7 +92,9 @@ class TaskSubtaskController extends Controller
         }
 
         $subtask->fill($validated)->save();
-        $task->syncProgressFromSubtasks();
+        if ($subtask->wasChanged('is_completed')) {
+            app(TaskService::class)->syncChecklist($task, $request->user());
+        }
 
         return response()->json([
             'success' => true,
@@ -112,7 +113,7 @@ class TaskSubtaskController extends Controller
         abort_unless((int) $subtask->task_id === (int) $task->id, 404);
 
         $subtask->delete();
-        $task->syncProgressFromSubtasks();
+        app(TaskService::class)->syncChecklist($task, $request->user());
 
         return response()->json([
             'success' => true,
@@ -125,7 +126,7 @@ class TaskSubtaskController extends Controller
     {
         $assignee = $subtask->relationLoaded('assignee') ? $subtask->assignee : $subtask->assignee()->first(['id', 'name', 'avatar']);
         $user = request()->user();
-        $canToggle = $user && ($user->isAdmin() || $user->isManager() || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id));
+        $canToggle = $user && ($user->can('update', $subtask->task) || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $user->id));
 
         return [
             'id' => $subtask->id,

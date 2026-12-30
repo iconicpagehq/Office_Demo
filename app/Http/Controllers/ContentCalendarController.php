@@ -185,9 +185,8 @@ class ContentCalendarController extends Controller
             ->when(! $request->user()->can('content.publish'), fn ($q) => $q->forUser($request->user()))
             ->whereIn('status', ['approved', 'scheduled']);
 
-        // Due today includes anything overdue.
         if ($request->input('due') === 'today') {
-            $query->whereNotNull('scheduled_at')->where('scheduled_at', '<=', now()->endOfDay());
+            $query->whereBetween('scheduled_at', [now()->startOfDay(), now()->endOfDay()]);
         }
 
         if ($request->filled('brand_id')) {

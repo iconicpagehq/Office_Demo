@@ -237,29 +237,34 @@ class TaskService
                 ]);
             }
 
-            // Notify new assignee
-            try {
-                $newAssignee->notify(new TaskAssignedNotification($task, $delegator->name));
-            } catch (\Throwable) {
-            }
-
-            try {
-                app(TeamChatService::class)->sendTaskAssignedMessage($task, $delegator, $newAssignee, $notes);
-            } catch (\Throwable) {
-            }
-
-            try {
-                $this->sendZoomTaskMessage($task, $delegator, $newAssignee, $notes);
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Zoom task chat failed', [
-                    'task_id' => $task->id,
-                    'to' => $newAssignee->email,
-                    'error' => $e->getMessage(),
-                ]);
-            }
+            $this->notifyAssignment($task, $delegator, $newAssignee, $notes);
 
             return $task->fresh(['assignee', 'creator', 'assignments', 'activityLogs']);
         });
+    }
+
+    /** Portal, team chat and Zoom notices for a new owner. A failure never blocks the change. */
+    private function notifyAssignment(Task $task, User $assigner, User $assignee, ?string $notes = null): void
+    {
+        try {
+            $assignee->notify(new TaskAssignedNotification($task, $assigner->name));
+        } catch (\Throwable) {
+        }
+
+        try {
+            app(TeamChatService::class)->sendTaskAssignedMessage($task, $assigner, $assignee, $notes);
+        } catch (\Throwable) {
+        }
+
+        try {
+            $this->sendZoomTaskMessage($task, $assigner, $assignee, $notes);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Zoom task chat failed', [
+                'task_id' => $task->id,
+                'to' => $assignee->email,
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 
     private function sendZoomTaskMessage(Task $task, User $assigner, User $assignee, ?string $notes = null): void
@@ -297,8 +302,17 @@ class TaskService
     public function updateStatus(Task $task, User $actor, string $newStatus, ?int $progress = null, ?string $comment = null): Task
     {
         return DB::transaction(function () use ($task, $actor, $newStatus, $progress, $comment) {
+            TaskRules::assertStatusChange($task, $actor, $newStatus);
+
             $oldStatus = $task->status;
             $oldProgress = (int) $task->progress;
+
+            // Moving to In Review by any route records a submission and tells the reviewer
+            if ($newStatus === 'in_review' && $oldStatus !== 'in_review') {
+                $this->submitForReview($task, $actor, $comment);
+
+                return $task->fresh();
+            }
 
             $task->status = $newStatus;
 
@@ -363,6 +377,7 @@ class TaskService
             }
 
             if ($newStatus === 'completed' && $oldStatus !== 'completed') {
+                $this->recordDirectApproval($task, $actor);
                 event(new TaskVerified($task));
             }
 
@@ -376,6 +391,16 @@ class TaskService
     public function updateTask(Task $task, User $actor, array $data): Task
     {
         return DB::transaction(function () use ($task, $actor, $data) {
+            $newStatus = isset($data['status']) ? TaskRules::normalizeStatus($data['status']) : null;
+
+            // Checked against the task as it is now, before this request changes anything
+            TaskRules::assertManagedFields($task, $actor, $data);
+            if ($newStatus !== null) {
+                TaskRules::assertStatusChange($task, $actor, $newStatus);
+            }
+
+            $reassignedTo = null;
+
             // Handle reassignment if assigned_to is supplied and changed
             if (! empty($data['assigned_to']) && (int) $data['assigned_to'] !== (int) $task->assigned_to) {
                 $newAssignee = User::find($data['assigned_to']);
@@ -383,6 +408,7 @@ class TaskService
                     $this->assertCanAssignTo($actor, $newAssignee, 'assigned_to');
 
                     $task->assigned_to = $newAssignee->id;
+                    $reassignedTo = $newAssignee;
                     if ($newAssignee->department) {
                         $task->department = $newAssignee->department;
                     }
@@ -418,30 +444,10 @@ class TaskService
                 $task->progress = max(0, min(100, (int) $data['progress']));
             }
 
-            $oldStatus = $task->status;
-            if (isset($data['status'])) {
-                $task->status = $data['status'];
-                if ($data['status'] === 'completed') {
-                    $task->progress = 100;
-                    $task->completed_at = $task->completed_at ?? now();
-                } elseif ($oldStatus === 'completed') {
-                    $task->completed_at = null;
-                }
-            }
-
             $isDirty = $task->isDirty();
             $dirtyFields = array_keys($task->getDirty());
 
             $task->save();
-
-            if (isset($data['status']) && $task->subtasks()->exists()) {
-                if ($data['status'] === 'completed') {
-                    $task->subtasks()->where('is_completed', false)->update(['is_completed' => true]);
-                } elseif ($oldStatus === 'completed' && $data['status'] === 'open') {
-                    $task->subtasks()->update(['is_completed' => false]);
-                    $task->update(['progress' => 0]);
-                }
-            }
 
             if ($isDirty) {
                 TaskActivityLog::create([
@@ -453,6 +459,14 @@ class TaskService
                     'new_value' => null,
                     'comment' => "Task updated by {$actor->name}",
                 ]);
+            }
+
+            if ($reassignedTo && (int) $reassignedTo->id !== (int) $actor->id) {
+                $this->notifyAssignment($task, $actor, $reassignedTo);
+            }
+
+            if ($newStatus !== null && $newStatus !== $task->status) {
+                return $this->updateStatus($task, $actor, $newStatus);
             }
 
             return $task->fresh();
@@ -703,7 +717,13 @@ class TaskService
      */
     public function submitForReview(Task $task, User $submitter, ?string $notes = null): TaskReviewAction
     {
+        if (in_array($task->status, ['in_review', 'completed', 'cancelled'], true)) {
+            TaskRules::fail('status', 'Only an active task that is not already in review can be submitted.');
+        }
+
         return DB::transaction(function () use ($task, $submitter, $notes) {
+            $oldStatus = $task->status;
+
             $task->update([
                 'status' => 'in_review',
             ]);
@@ -720,7 +740,7 @@ class TaskService
                 'user_id' => $submitter->id,
                 'action' => 'submitted_for_review',
                 'field_name' => 'status',
-                'old_value' => $task->getOriginal('status'),
+                'old_value' => $oldStatus,
                 'new_value' => 'in_review',
                 'comment' => "{$submitter->name} submitted task for review" . ($notes ? ": \"{$notes}\"" : ''),
             ]);
@@ -746,8 +766,14 @@ class TaskService
      */
     public function decideReview(Task $task, User $reviewer, string $decision, ?string $notes = null): TaskReviewAction
     {
+        if ($task->status !== 'in_review') {
+            TaskRules::fail('decision', 'Only a task that is in review can be approved or sent back.');
+        }
+
         return DB::transaction(function () use ($task, $reviewer, $decision, $notes) {
             if ($decision === 'approved') {
+                $task->subtasks()->where('is_completed', false)->update(['is_completed' => true]);
+
                 $task->update([
                     'status' => 'completed',
                     'progress' => 100,
@@ -794,10 +820,79 @@ class TaskService
     }
 
     /**
+     * A reviewer completing a review-required task directly is an approval;
+     * record it so the task counts as verified.
+     */
+    private function recordDirectApproval(Task $task, User $actor): void
+    {
+        if (! $task->review_required) {
+            return;
+        }
+
+        TaskReviewAction::create([
+            'task_id' => $task->id,
+            'reviewer_id' => $actor->id,
+            'action' => TaskReviewAction::ACTION_APPROVED,
+            'notes' => 'Completed directly by reviewer',
+        ]);
+    }
+
+    /**
+     * Apply a checklist change to the parent task, with the same logging and
+     * notices as any other status change.
+     */
+    public function syncChecklist(Task $task, User $actor): void
+    {
+        $oldStatus = $task->status;
+        $task->syncProgressFromSubtasks();
+
+        if ($task->status === $oldStatus) {
+            return;
+        }
+
+        TaskActivityLog::create([
+            'task_id' => $task->id,
+            'user_id' => $actor->id,
+            'action' => 'status_changed',
+            'field_name' => 'status',
+            'old_value' => $oldStatus,
+            'new_value' => $task->status,
+            'comment' => 'Status changed by the checklist',
+        ]);
+
+        if ($task->status === 'completed') {
+            try {
+                app(\App\Services\NotificationDispatcher::class)->taskCompleted($task, $actor);
+            } catch (\Throwable) {
+            }
+            event(new TaskVerified($task));
+        }
+    }
+
+    /** Stop the clock on someone's in-progress tasks (punch-out). */
+    public function pauseTimers(User $user, \Carbon\Carbon $at): void
+    {
+        Task::where('assigned_to', $user->id)->where('status', 'in_progress')->whereNotNull('started_at')->get()
+            ->each(function (Task $task) use ($at) {
+                $task->total_seconds_spent = (int) $task->total_seconds_spent
+                    + max(0, (int) $task->started_at->diffInSeconds($at, false));
+                $task->started_at = null;
+                $task->save();
+            });
+    }
+
+    /** Restart the clock on someone's in-progress tasks (punch-in). */
+    public function resumeTimers(User $user): void
+    {
+        Task::where('assigned_to', $user->id)->where('status', 'in_progress')->whereNull('started_at')
+            ->update(['started_at' => now()]);
+    }
+
+    /**
      * Enforce assignment hierarchy & department boundaries:
      *   - Admin: can assign to any active internal user.
      *   - Manager: can assign to any active non-admin internal user across ANY department.
-     *   - Employee: can assign ONLY to peers in their own department (plus self), never to managers or admins.
+     *   - Employee: themselves only.
      */
     public function assertCanAssignTo(User $actor, User $target, string $field = 'assigned_to'): void
     {
@@ -825,21 +920,10 @@ class TaskService
             return;
         }
 
-        // Regular Employee rules: never managers/admins, and strictly within own department
-        if ($target->isManager() || $target->isAdmin() || ((int) $actor->manager_id === (int) $target->id)) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                $field => 'Employees cannot assign tasks to managers or administrators.',
-            ]);
-        }
-
-        $actorDept = strtolower(trim((string) $actor->department));
-        $targetDept = strtolower(trim((string) $target->department));
-
-        if ($actorDept === '' || $targetDept === '' || $actorDept !== $targetDept) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                $field => 'Employees can only assign tasks to team members in their own department.',
-            ]);
-        }
+        // Employees work on their own tasks only
+        throw \Illuminate\Validation\ValidationException::withMessages([
+            $field => 'Only managers and administrators can assign or delegate tasks to other people.',
+        ]);
     }
 
     /**

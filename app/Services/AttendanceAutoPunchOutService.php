@@ -81,6 +81,14 @@ class AttendanceAutoPunchOutService
 
                 $attendance->save();
 
+                // Stop task clocks at the recorded punch-out time, not at the time this job runs
+                if ($attendance->user) {
+                    app(TaskService::class)->pauseTimers(
+                        $attendance->user,
+                        Carbon::parse(Carbon::parse($attendance->date)->toDateString().' '.$attendance->check_out)
+                    );
+                }
+
                 $processedCount++;
                 $employeeNames[] = $attendance->user?->name ?? "User #{$attendance->user_id}";
             }

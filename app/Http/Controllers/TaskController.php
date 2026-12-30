@@ -116,6 +116,14 @@ class TaskController extends Controller
             }
         }
 
+        // Employee-level rule: once an employee delegates a task to another user, it is no longer visible to them
+        if (! $user->isAdmin() && ! $user->isManager()) {
+            $query->where(function ($q) use ($user) {
+                $q->where('assigned_to', $user->id)
+                    ->orWhereDoesntHave('activityLogs', fn ($log) => $log->where('user_id', $user->id)->where('action', 'delegated'));
+            });
+        }
+
         // Filter: Status
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
@@ -373,6 +381,7 @@ class TaskController extends Controller
                     'view' => $view,
                     'counters' => $counters,
                     'is_manager' => $isManager,
+                    'assign_others' => \App\Services\TaskRules::canAssignOthers($user),
                     'employees' => $eligibleEmployees->map(fn (User $u) => [
                         'id' => $u->id,
                         'name' => $u->name,
@@ -535,6 +544,8 @@ class TaskController extends Controller
                     ])->values(),
                     'abilities' => [
                         'update' => $user->can('update', $task),
+                        'assign_others' => \App\Services\TaskRules::canAssignOthers($user),
+                        'manage' => \App\Services\TaskRules::canManage($user, $task),
                         'delete' => $user->can('delete', $task),
                         'delegate' => $user->can('delegate', $task),
                         'escalate' => $user->can('escalate', $task),
@@ -584,7 +595,7 @@ class TaskController extends Controller
             'review_required' => 'nullable|boolean',
             'assigned_to' => 'nullable|exists:users,id',
             'department' => 'nullable|string|max:60',
-            'status' => ['nullable', 'string', Rule::in(['open', 'pending', 'in_progress', 'blocked', 'on_hold', 'in_review', 'completed', 'cancelled'])],
+            'status' => ['nullable', 'string', Rule::in([...array_keys(Task::STATUSES), 'pending'])],
         ]);
 
         $task = $taskService->updateTask($task, $request->user(), $validated);
@@ -810,6 +821,7 @@ class TaskController extends Controller
      */
     public function downloadAttachment(Request $request, Task $task, TaskAttachment $attachment)
     {
+        abort_unless((int) $attachment->task_id === (int) $task->id, 404);
         $this->authorize('view', $task);
 
         if (! Storage::disk('local')->exists($attachment->file_path)) {
@@ -824,6 +836,7 @@ class TaskController extends Controller
      */
     public function deleteAttachment(Request $request, Task $task, TaskAttachment $attachment, TaskService $taskService)
     {
+        abort_unless((int) $attachment->task_id === (int) $task->id, 404);
         $this->authorize('deleteAttachment', [$task, $attachment]);
 
         $taskService->deleteAttachment($attachment, $request->user());
@@ -883,7 +896,7 @@ class TaskController extends Controller
         $this->authorize('update', $task);
 
         $validated = $request->validate([
-            'status' => ['required', Rule::in(['open', 'in_progress', 'blocked', 'on_hold', 'in_review', 'completed', 'cancelled'])],
+            'status' => ['required', Rule::in(array_keys(Task::STATUSES))],
             'progress' => 'nullable|integer|min:0|max:100',
             'comment' => 'nullable|string|max:1000',
         ]);
@@ -920,25 +933,27 @@ class TaskController extends Controller
     {
         $this->authorize('update', $task);
 
-        $completed = $task->toggleCompleted();
-        $this->broadcastProjectTask($task, 'toggled');
-        $label = $completed ? 'completed' : 're-opened';
-
-        // The parent checkbox owns the checklist: completing or reopening the
-        // task ticks or clears every subtask so progress cannot diverge.
-        if ($task->subtasks()->exists()) {
-            $task->subtasks()->update(['is_completed' => $completed]);
-            $task->refresh()->syncProgressFromSubtasks();
-        }
+        $user = $request->user();
+        $service = app(TaskService::class);
+        $completed = ! $task->isCompleted();
 
         if ($completed) {
-            try {
-                app(\App\Services\NotificationDispatcher::class)->taskCompleted($task, $request->user());
-            } catch (\Throwable) {
-            }
+            $service->updateStatus($task, $user, 'completed', null, 'Quick toggled to completed');
+        } else {
+            $previous = $task->activityLogs()
+                ->where('action', 'status_changed')
+                ->where('new_value', 'completed')
+                ->reorder('id', 'desc')
+                ->value('old_value');
 
-            event(new \App\Gamification\Events\TaskVerified($task));
+            $service->updateStatus($task, $user, in_array($previous, ['in_progress', 'pending'], true) ? $previous : 'open', 0, 'Re-opened from checkbox');
+            $task->subtasks()->update(['is_completed' => false]);
+            $task->refresh()->update(['progress' => 0]);
         }
+
+        $task->refresh();
+        $this->broadcastProjectTask($task, 'toggled');
+        $label = $completed ? 'completed' : 're-opened';
 
         if ($request->wantsJson() || $request->ajax()) {
             $payload = [
@@ -1108,7 +1123,7 @@ class TaskController extends Controller
                     'avatar_url' => $subtask->assignee->avatar_url,
                 ] : null,
                 'is_completed' => (bool) $subtask->is_completed,
-                'can_toggle' => $currentUser && ($currentUser->isAdmin() || $currentUser->isManager() || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $currentUser->id)),
+                'can_toggle' => $currentUser && ($currentUser->can('update', $task) || ($subtask->assigned_to !== null && (int) $subtask->assigned_to === (int) $currentUser->id)),
                 'sort_order' => (int) $subtask->sort_order,
             ])->values()->all();
         }

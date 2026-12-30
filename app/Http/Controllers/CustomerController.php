@@ -86,6 +86,7 @@ class CustomerController extends Controller
             'assigned_to' => $designatedPersonId,
             'created_by' => $designatedPersonId,
         ]);
+        app(\App\Services\ClientPortalProvisioningService::class)->ensureUser($customer);
 
         return redirect()->route('customers.index')
             ->with('success', 'Customer created successfully.');
